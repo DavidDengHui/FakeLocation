@@ -2,7 +2,7 @@
 
 一个独立实现的 iOS 位置模拟 App：Apple 地图选点，一键把本机开发者定位服务切换到指定坐标，支持恢复真实定位。界面采用 iOS 26 的 Liquid Glass 风格，功能保持简单。
 
-- 显示名称：中文环境 `虚拟定位`，其他语言 `Fake Location`
+- 显示名称：中文环境 `虚拟定位`，其他语言 `Fake Location`（正常安装经 .lproj 本地化生效；LiveContainer 直接读 Info.plist 原始名，故基础名设为 `虚拟定位`、en.lproj 覆写为 Fake Location，LC 更新后需重新导入刷新名称）
 - Bundle ID：`com.ddh.FakeLocation`
 - 最低系统：iOS 18.0（Liquid Glass 外观在 iOS 26+ 生效，旧系统自动使用毛玻璃回退）
 - 不包含授权、订阅、免费次数、账号、广告或统计
