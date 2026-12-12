@@ -28,7 +28,7 @@ struct SettingsView: View {
                         Label("蜂窝数据挡住了隧道路由：关闭蜂窝数据（保持 LocalDevVPN 连接）后重试，传送成功后可再开回蜂窝数据。",
                               systemImage: "antenna.radiowaves.left.and.right.slash")
                             .font(.caption)
-                            .foregroundStyle(Theme.warning)
+                            .foregroundStyle(Theme.danger)
                     }
                     Button { model.connectLoopbackVPN() } label: {
                         Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")

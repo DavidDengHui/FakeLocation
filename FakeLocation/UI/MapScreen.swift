@@ -346,15 +346,18 @@ struct MapScreen: View {
             }
         } label: {
             HStack(spacing: 11) {
-                Image(systemName: model.pairing.hasPairing ? "wifi.exclamationmark" : "link.badge.plus")
+                Image(systemName: model.pairing.hasPairing
+                      ? (cellularRouteBlocked ? "antenna.radiowaves.left.and.right.slash" : "wifi.exclamationmark")
+                      : "link.badge.plus")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(cellularRouteBlocked ? Theme.danger : Theme.warning)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(bannerTitle)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(cellularRouteBlocked ? Theme.danger : .primary)
                     Text(bannerSubtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(cellularRouteBlocked ? Theme.danger.opacity(0.85) : .secondary)
                 }
                 Spacer(minLength: 0)
                 if model.pairing.hasPairing {
@@ -375,7 +378,11 @@ struct MapScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glassPanel(cornerRadius: 18, tint: Theme.warning.opacity(0.16))
+        .glassPanel(cornerRadius: 18, tint: (cellularRouteBlocked ? Theme.danger : Theme.warning).opacity(0.16))
+    }
+
+    private var cellularRouteBlocked: Bool {
+        model.pairing.hasPairing && NetworkStatus.isCellularOnlyWithData
     }
 
     private var bannerTitle: String {
