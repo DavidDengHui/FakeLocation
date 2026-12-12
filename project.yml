@@ -30,8 +30,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTED_PLATFORMS: iphoneos
         SUPPORTS_MACCATALYST: NO
-        MARKETING_VERSION: "1.2.2"
-        CURRENT_PROJECT_VERSION: "13"
+        MARKETING_VERSION: "1.2.3"
+        CURRENT_PROJECT_VERSION: "14"
         SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/Vendor/idevice"
         HEADER_SEARCH_PATHS: "$(PROJECT_DIR)/Vendor/idevice"
         LIBRARY_SEARCH_PATHS: "$(PROJECT_DIR)/Vendor/idevice"

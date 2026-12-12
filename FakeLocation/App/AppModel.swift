@@ -31,6 +31,9 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var lastProbeDetail = ""
     @Published private(set) var lastDiagnostic = ""
+    @Published private(set) var checkFeedback: String?
+    @Published private(set) var checkFeedbackOK = false
+    private var checkFeedbackTask: Task<Void, Never>?
     @Published private(set) var activeRoute: PlannedRoute?
     @Published private(set) var isNavigating = false
     @Published private(set) var isNavigationPaused = false
@@ -239,11 +242,13 @@ final class AppModel: ObservableObject {
         lastProbeDetail = result.detail
         guard result.reachable else {
             tunnelState = .offline
+            announceCheck("检测失败：\(result.detail)", ok: false)
             return
         }
         // A TCP accept on loopback proved misleading; verify the full handshake.
         guard pairing.hasPairing, !isSimulating, !isBusy else {
             tunnelState = .online
+            announceCheck(isSimulating ? "开发者服务可达（模拟会话保持中）" : "端口可达：\(result.detail)", ok: true)
             return
         }
         do {
@@ -252,10 +257,24 @@ final class AppModel: ObservableObject {
             lastProbeDetail = "握手成功 via \(host)"
             lastDiagnostic = "隧道与开发者握手均成功"
             tunnelState = .online
+            announceCheck("握手成功 via \(host)", ok: true)
         } catch {
             lastDiagnostic = await LocationEngine.lastFailureDetails()
             lastProbeDetail = lastDiagnostic
             tunnelState = .offline
+            announceCheck("握手失败：\(lastDiagnostic)", ok: false)
+        }
+    }
+
+    private func announceCheck(_ text: String, ok: Bool) {
+        checkFeedback = text
+        checkFeedbackOK = ok
+        UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
+        checkFeedbackTask?.cancel()
+        checkFeedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.checkFeedback = nil
         }
     }
 
@@ -274,9 +293,10 @@ final class AppModel: ObservableObject {
                 guard probe.reachable else { throw FakeLocationError.tunnelUnavailable }
                 try await LocationEngine.perform(nil, pairingPath: try PairingStore.fileURL().path)
                 lastDiagnostic = "隧道与开发者握手均成功"
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                announceCheck("完整连接测试成功", ok: true)
             } catch {
                 lastDiagnostic = await LocationEngine.lastFailureDetails()
+                announceCheck("连接测试失败：\(lastDiagnostic)", ok: false)
                 handle(error)
             }
         }

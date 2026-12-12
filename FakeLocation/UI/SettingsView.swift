@@ -13,6 +13,15 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
+                    if let feedback = model.checkFeedback {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: model.checkFeedbackOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(model.checkFeedbackOK ? Theme.success : Theme.danger)
+                            Text(feedback)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     tunnelRow
                     if !model.isSimulating {
                         Button { model.testConnection() } label: {
