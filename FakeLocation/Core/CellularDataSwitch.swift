@@ -19,11 +19,17 @@ enum CellularDataSwitch {
         Bundle.main.url(forResource: "CellularData", withExtension: "shortcut")
     }
 
+    // Inside LiveContainer the guest scheme is not registered system-wide, so
+    // the return trip must ride the host's livecontainer-launch deep link.
+    private static var successURL: String {
+        LoopbackVPNLink.isLiveContainer ? LoopbackVPNLink.callbackSchemeValue : "fakelocation://cellular"
+    }
+
     @MainActor
     static func run(turnOn: Bool) async -> Bool {
         guard automationEnabled else { return false }
         let input = turnOn ? "on" : "off"
-        guard let encodedSuccess = "fakelocation://cellular".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        guard let encodedSuccess = successURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "shortcuts://x-callback-url/run-shortcut?name=\(shortcutName)&input=\(input)&x-success=\(encodedSuccess)&x-cancel=\(encodedSuccess)&x-error=\(encodedSuccess)")
         else { return false }
         return await UIApplication.shared.open(url)

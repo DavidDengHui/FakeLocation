@@ -18,7 +18,7 @@ enum LoopbackVPNLink {
     // so the callback smuggles a livecontainer-launch deep link through the
     // scheme parameter. LocalDevVPN appends "://" to that value, which lands in
     // the harmless trailing lc-pad query item.
-    private static var callbackSchemeValue: String {
+    static var callbackSchemeValue: String {
         guard isLiveContainer, let host = liveContainerHostScheme else { return callbackScheme }
         let payload = Data("\(callbackScheme)://vpn".utf8).base64EncodedString()
         // LC matches bundle-name against the guest's .app folder name, not CFBundleIdentifier.
