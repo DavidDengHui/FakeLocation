@@ -14,6 +14,9 @@ enum LocationEngine {
     private static var simulation: OpaquePointer?
     private static var failureDetails = ""
     private static var tunnelStage: String?
+    // Last host that completed a full handshake; survives session cleanup so a
+    // probe-only connect can still report which address worked.
+    private static var connectedHost: String?
 
     static func perform(_ command: LocationCommand?, pairingPath: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -65,6 +68,12 @@ enum LocationEngine {
     static func lastFailureDetails() async -> String {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: failureDetails) }
+        }
+    }
+
+    static func lastConnectedHost() async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: connectedHost) }
         }
     }
 
@@ -134,6 +143,7 @@ enum LocationEngine {
         try call("dvt.location-service", as: .developerImageUnavailable) {
             location_simulation_new(server, &simulation)
         }
+        connectedHost = host
     }
 
     private static func call(_ stage: String, as failure: FakeLocationError,

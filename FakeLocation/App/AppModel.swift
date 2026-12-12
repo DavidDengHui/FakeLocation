@@ -77,8 +77,8 @@ final class AppModel: ObservableObject {
         switch tunnelState {
         case .unknown: return "尚未检测"
         case .checking: return "正在检测…"
-        case .online: return "隧道可达"
-        case .offline: return "隧道不可达"
+        case .online: return "开发者服务可达"
+        case .offline: return "开发者服务不可达"
         }
     }
 
@@ -237,7 +237,26 @@ final class AppModel: ObservableObject {
         tunnelState = .checking
         let result = await NetworkStatus.probe()
         lastProbeDetail = result.detail
-        tunnelState = result.reachable ? .online : .offline
+        guard result.reachable else {
+            tunnelState = .offline
+            return
+        }
+        // A TCP accept on loopback proved misleading; verify the full handshake.
+        guard pairing.hasPairing, !isSimulating, !isBusy else {
+            tunnelState = .online
+            return
+        }
+        do {
+            try await LocationEngine.perform(nil, pairingPath: try PairingStore.fileURL().path)
+            let host = await LocationEngine.lastConnectedHost() ?? result.host ?? "?"
+            lastProbeDetail = "握手成功 via \(host)"
+            lastDiagnostic = "隧道与开发者握手均成功"
+            tunnelState = .online
+        } catch {
+            lastDiagnostic = await LocationEngine.lastFailureDetails()
+            lastProbeDetail = lastDiagnostic
+            tunnelState = .offline
+        }
     }
 
     func testConnection() {
@@ -530,7 +549,8 @@ final class AppModel: ObservableObject {
         if let error = error as? FakeLocationError, error == .pairingMissing {
             showSettings = true
         }
-        errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        errorMessage = lastDiagnostic.isEmpty ? description : description + "\n" + lastDiagnostic
     }
 
     private func remember(target: Coordinate, name: String) {
