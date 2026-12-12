@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parent.parent
 out_dir = root / "build"
 out_dir.mkdir(parents=True, exist_ok=True)
 
-for name, on in (("FakeLocationCellularOff", False), ("FakeLocationCellularOn", True)):
+for name, on in (("CellularDataOff", False), ("CellularDataOn", True)):
     workflow = {
         "WFWorkflowName": name,
         "WFWorkflowMinimumClientVersion": 900,

@@ -159,10 +159,10 @@ struct MapScreen: View {
             if model.cellularFlow && model.cellularManual {
                 manualCellularBanner
             }
+            Spacer(minLength: 0)
             if let prompt = model.cellularPrompt {
                 cellularPromptCard(prompt)
             }
-            Spacer(minLength: 0)
             if let activity = model.activityText {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -323,17 +323,46 @@ struct MapScreen: View {
     }
 
     private func cellularPromptCard(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
+        VStack(spacing: 14) {
+            HStack(spacing: 18) {
+                controlCenterCellularIcon(on: model.cellularPromptOff,
+                                          caption: model.cellularPromptOff ? "当前：开" : "当前：关")
+                Image(systemName: "arrow.right")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Theme.accent)
+                controlCenterCellularIcon(on: !model.cellularPromptOff,
+                                          caption: model.cellularPromptOff ? "目标：关" : "目标：开")
+            }
             Text(text)
-                .font(.footnote.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(Theme.accent)
+                .multilineTextAlignment(.center)
+            Text("从屏幕右上角下滑打开控制中心，点按上图样式的蜂窝数据图标")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .glassPanel(cornerRadius: 16, tint: Theme.accent.opacity(0.16))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+        .padding(.horizontal, 16)
+        .glassPanel(cornerRadius: 22, tint: Theme.accent.opacity(0.18))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.accent.opacity(0.55), lineWidth: 1.5))
+    }
+
+    private func controlCenterCellularIcon(on: Bool, caption: String) -> some View {
+        VStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(on ? Color(red: 0.20, green: 0.78, blue: 0.35) : Color.gray.opacity(0.45))
+                .frame(width: 64, height: 64)
+                .overlay(
+                    Image(systemName: on ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(.white)
+                )
+            Text(caption)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var connectionBanner: some View {

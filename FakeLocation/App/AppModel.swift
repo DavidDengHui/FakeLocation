@@ -43,6 +43,7 @@ final class AppModel: ObservableObject {
     @Published var navigationBaseSpeed: Double = TravelMode.walking.baseSpeed
     @Published private(set) var cellularFlow = false
     @Published private(set) var cellularPrompt: String?
+    @Published private(set) var cellularPromptOff = false
     @Published var cellularCycleSeconds: Double = UserDefaults.standard.double(forKey: "fakeLocation.cellularCycle") > 0
         ? UserDefaults.standard.double(forKey: "fakeLocation.cellularCycle") : 30 {
         didSet { UserDefaults.standard.set(cellularCycleSeconds, forKey: "fakeLocation.cellularCycle") }
@@ -257,6 +258,7 @@ final class AppModel: ObservableObject {
             cellularPrompt = nil
             return true
         }
+        cellularPromptOff = off
         if CellularDataSwitch.automationEnabled {
             cellularPrompt = off
                 ? "快捷指令未生效：请在设置添加指令；本轮请手动关闭蜂窝数据"
@@ -272,12 +274,27 @@ final class AppModel: ObservableObject {
             errorMessage = off
                 ? "未检测到蜂窝数据关闭，已暂停本轮传送。请关闭蜂窝数据后重试。"
                 : "位置已下发，但未检测到蜂窝数据开启；请手动开回蜂窝数据。"
+            return false
         }
-        return ok
+        if off {
+            // The utun monitor can lag or report unrelated tunnels; verify the
+            // tunnel actually answers now that data is off, and jump-enable the
+            // VPN if it does not (restore included).
+            let probe = await NetworkStatus.probe(timeout: 2)
+            if !probe.reachable {
+                guard await ensureVPNInterface(force: true) else { return false }
+                let reprobe = await NetworkStatus.probe(timeout: 3)
+                guard reprobe.reachable else {
+                    errorMessage = "关闭数据后隧道仍不可达：请确认 LocalDevVPN 已连接后重试。"
+                    return false
+                }
+            }
+        }
+        return true
     }
 
-    private func ensureVPNInterface() async -> Bool {
-        if NetworkStatus.hasTunnelInterface { return true }
+    private func ensureVPNInterface(force: Bool = false) async -> Bool {
+        if !force && NetworkStatus.hasTunnelInterface { return true }
         isLinkingVPN = true
         activityText = "正在启用调试组件…"
         defer {
@@ -299,6 +316,7 @@ final class AppModel: ObservableObject {
     // data at will and the VPN is torn down immediately; locationd keeps the fix
     // for a while, hence the expiry warning in the UI.
     private func finishManualCellularSession() {
+        cellularPromptOff = false
         cellularPrompt = "可以开启蜂窝数据了"
         Task { [weak self] in
             _ = await NetworkStatus.waitForPath(timeout: 120) { $0.usesInterfaceType(.cellular) }
@@ -684,6 +702,7 @@ final class AppModel: ObservableObject {
         keepalive = nil
         cellularFlow = false
         cellularPrompt = nil
+        cellularPromptOff = false
         isSimulating = false
         appliedCoordinate = nil
         monitor.stop()
