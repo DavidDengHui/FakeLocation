@@ -40,7 +40,7 @@ struct SettingsView: View {
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("FakeLocation 不包含 VPN 扩展。“检测”会完成一次完整的开发者握手，而不是只探测 TCP 端口（端口开放不代表可用）。连接优先走本机接口地址（Wi-Fi 的 en0 / 蜂窝的 pdp_ip0），不依赖 VPN 路由；LocalDevVPN 隧道 10.7.0.1 与本机回环 127.0.0.1 仅作回退。蜂窝下 LocalDevVPN 的隧道路由会被系统覆盖（上游已知限制），因此蜂窝下无需 VPN。全部不可达时才自动启用 LocalDevVPN，恢复真实定位后自动断开。")
+                    Text("FakeLocation 不包含 VPN 扩展。“检测”会完成一次完整的开发者握手，而不是只探测 TCP 端口（端口开放不代表可用）。连接优先走本机接口地址（Wi-Fi 的 en0 / 蜂窝的 pdp_ip0），不依赖 VPN 路由；LocalDevVPN 隧道 10.7.0.1 与本机回环 127.0.0.1 仅作回退。蜂窝下若隧道不可达：在 LocalDevVPN 设置中把设备地址改为 10.7.0.1/24（掩码 255.255.255.0）后重连——默认 /32 单地址路由会被蜂窝系统路由覆盖，/24 整段不会。全部不可达时才自动启用 LocalDevVPN，恢复真实定位后自动断开。")
                 }
 
                 Section {
