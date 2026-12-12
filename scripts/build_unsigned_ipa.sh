@@ -36,7 +36,10 @@ echo "==> Generating FakeLocation.xcodeproj"
 DERIVED="$ROOT/build/DerivedData"
 BUILD="$ROOT/build"
 APP="$DERIVED/Build/Products/Release-iphoneos/FakeLocation.app"
-IPA="$BUILD/FakeLocation.ipa"
+VERSION="$(sed -n 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' project.yml | head -1)"
+BUILD_NUMBER="$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' project.yml | head -1)"
+IPA_NAME="FakeLocation-${VERSION:-0.0.0}-${BUILD_NUMBER:-0}.ipa"
+IPA="$BUILD/$IPA_NAME"
 
 rm -rf "$BUILD/Payload" "$IPA"
 
@@ -61,7 +64,7 @@ fi
 echo "==> Packaging unsigned IPA"
 mkdir -p "$BUILD/Payload"
 cp -R "$APP" "$BUILD/Payload/"
-(cd "$BUILD" && /usr/bin/zip -qry FakeLocation.ipa Payload)
+(cd "$BUILD" && /usr/bin/zip -qry "$IPA_NAME" Payload)
 
 echo
 echo "Done: $IPA"

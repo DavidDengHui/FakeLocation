@@ -54,7 +54,7 @@ cd FakeLocation
 ./scripts/build_unsigned_ipa.sh
 ```
 
-产物：`build/FakeLocation.ipa`。
+产物：`build/FakeLocation-<版本>-<构建号>.ipa`（例如 `FakeLocation-1.0.7-8.ipa`），旧版本产物保留以便区分。
 
 脚本会：
 
@@ -66,7 +66,7 @@ cd FakeLocation
 
 ## 安装与首次使用
 
-1. 用 SideStore/AltStore 导入 `FakeLocation.ipa` 并安装。
+1. 用 SideStore/AltStore 导入最新的 `FakeLocation-<版本>-<构建号>.ipa` 并安装。
 2. 在 App Store 安装 LocalDevVPN（免费）并允许其添加 VPN 配置。首次启动 FakeLocation 时会直接给出安装入口。
 3. 打开 FakeLocation：
    - 首次启动会自动打开设置页。
