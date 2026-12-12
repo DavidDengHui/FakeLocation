@@ -8,9 +8,7 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var confirmForget = false
     @State private var importError: String?
-    @AppStorage(CellularDataSwitch.automationKey) private var cellularAutomation = false
-    @AppStorage(CellularDataSwitch.offNameKey) private var offShortcutName = "FakeLocationDataOff"
-    @AppStorage(CellularDataSwitch.onNameKey) private var onShortcutName = "FakeLocationDataOn"
+    @AppStorage(CellularDataSwitch.modeKey) private var cellularMode = "auto"
 
     var body: some View {
         NavigationStack {
@@ -47,10 +45,20 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("用快捷指令自动开关蜂窝数据", isOn: $cellularAutomation)
-                    if cellularAutomation {
-                        TextField("关数据快捷指令名称", text: $offShortcutName)
-                        TextField("开数据快捷指令名称", text: $onShortcutName)
+                    Picker("数据开关方式", selection: $cellularMode) {
+                        Text("快捷指令自动").tag("auto")
+                        Text("手动开关").tag("manual")
+                    }
+                    .pickerStyle(.segmented)
+                    Button {
+                        Task { _ = await CellularDataSwitch.installShortcut() }
+                    } label: {
+                        Label("一键添加快捷指令（\(CellularDataSwitch.shortcutName)）", systemImage: "square.and.arrow.down")
+                    }
+                    if let url = CellularDataSwitch.bundledShortcutURL {
+                        ShareLink(item: url) {
+                            Label("通过分享安装（备用）", systemImage: "square.and.arrow.up")
+                        }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -75,7 +83,7 @@ struct SettingsView: View {
                 } header: {
                     Text("蜂窝数据模拟")
                 } footer: {
-                    Text("iOS 未开放开关蜂窝数据的 API。自动模式需在“快捷指令”App 建两个快捷指令：动作“设定蜂窝数据”分别为关/开，名称与上面一致；App 调用后自动跳回。未开启自动模式时，App 提示你在控制中心手动开关，并检测状态变化后自动继续。轮询间隔为定点模拟的重发周期；线路发送间隔为路线模拟的位置下发周期。")
+                    Text("iOS 未开放开关蜂窝数据的 API。默认自动模式调用内置并已签名的快捷指令 \(CellularDataSwitch.shortcutName)（一个指令按输入 off/on 开关数据），调用后自动跳回；未安装时点上面按钮一键添加。手动模式则由 App 提示你在控制中心开关，并检测状态变化后自动继续。轮询间隔为定点模拟的重发周期；线路发送间隔为路线模拟的位置下发周期。Wi-Fi 下不需要快捷指令。")
                 }
 
                 Section {

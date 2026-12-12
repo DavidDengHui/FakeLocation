@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(routeTransmitSeconds, forKey: "fakeLocation.routeTransmit") }
     }
     @Published var errorMessage: String?
+    @Published var showCellularSetup = false
 
     let pairing = PairingService()
     let monitor = BackgroundKeeper()
@@ -81,6 +82,10 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
 
         if !pairing.hasPairing { showSettings = true }
+        if !UserDefaults.standard.bool(forKey: CellularDataSwitch.onboardedKey) {
+            UserDefaults.standard.set(true, forKey: CellularDataSwitch.onboardedKey)
+            showCellularSetup = true
+        }
     }
 
     var isFavorite: Bool {

@@ -43,6 +43,10 @@ struct MapScreen: View {
                 .environmentObject(model)
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $model.showCellularSetup) {
+            CellularSetupView()
+                .presentationDragIndicator(.visible)
+        }
         .alert("操作未完成", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }

@@ -1,35 +1,37 @@
 import UIKit
 
-// iOS exposes no API for toggling cellular data. Full automation therefore runs
-// two user-created Shortcuts ("Set Cellular Data" off/on) via x-callback-url so
-// control returns to this app; without them the flow guides manual toggles and
+// iOS exposes no API for toggling cellular data. One bundled, Apple-signed
+// shortcut ("Set Cellular Data" driven by its text input off/on) provides full
+// automation via x-callback-url; without it the flow guides manual toggles and
 // detects the change through NWPathMonitor.
 enum CellularDataSwitch {
-    static let automationKey = "fakeLocation.cellularAutomation"
-    static let offNameKey = "fakeLocation.cellularOffShortcut"
-    static let onNameKey = "fakeLocation.cellularOnShortcut"
+    static let modeKey = "fakeLocation.cellularMode"
+    static let onboardedKey = "fakeLocation.cellularOnboarded"
+    static let shortcutName = "FakeLocationCellular"
 
     static var automationEnabled: Bool {
-        UserDefaults.standard.bool(forKey: automationKey)
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: modeKey) != nil else { return true }
+        return defaults.string(forKey: modeKey) != "manual"
     }
 
-    static var offName: String {
-        UserDefaults.standard.string(forKey: offNameKey) ?? "FakeLocationDataOff"
-    }
-
-    static var onName: String {
-        UserDefaults.standard.string(forKey: onNameKey) ?? "FakeLocationDataOn"
+    static var bundledShortcutURL: URL? {
+        Bundle.main.url(forResource: "CellularData", withExtension: "shortcut")
     }
 
     @MainActor
     static func run(turnOn: Bool) async -> Bool {
         guard automationEnabled else { return false }
-        let name = turnOn ? onName : offName
-        guard !name.isEmpty,
-              let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let encodedSuccess = "fakelocation://cellular".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "shortcuts://x-callback-url/run-shortcut?name=\(encodedName)&x-success=\(encodedSuccess)&x-cancel=\(encodedSuccess)&x-error=\(encodedSuccess)")
+        let input = turnOn ? "on" : "off"
+        guard let encodedSuccess = "fakelocation://cellular".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "shortcuts://x-callback-url/run-shortcut?name=\(shortcutName)&input=\(input)&x-success=\(encodedSuccess)&x-cancel=\(encodedSuccess)&x-error=\(encodedSuccess)")
         else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
+    @MainActor
+    static func installShortcut() async -> Bool {
+        guard let url = bundledShortcutURL else { return false }
         return await UIApplication.shared.open(url)
     }
 }
