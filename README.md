@@ -35,9 +35,10 @@ com.apple.dt.simulatelocation
    - Xcode 26.4 或更新版本，需包含 iOS 26 SDK；推荐 Xcode 27。
    - 必须完成一次 Xcode 首次启动并同意许可；`xcode-select -p` 应指向 `Xcode.app/Contents/Developer`。
 2. **回环 VPN（必需）**
-   - 设备上安装并开启 StosVPN、LocalDevVPN 或同类工具，使 `10.7.0.1:49152` 可达。
+   - 设备上安装 LocalDevVPN（App Store 免费，[id6755608044](https://apps.apple.com/app/id6755608044)；无法下载时可从 [jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) 侧载），或使用 StosVPN 等同类工具，使 `10.7.0.1:49152` 可达。
    - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。没有回环 VPN 时无法连接开发者服务。
-   - **自动连接**：安装 LocalDevVPN 后，隧道不可达时点横幅或“一键连接 LocalDevVPN”，App 会通过 `localdevvpn://enable?scheme=fakelocation` 唤起它启动隧道，LocalDevVPN 完成后自动跳回 FakeLocation 并继续传送。StosVPN 无此接口，需手动开启。
+   - **自动启用/断开**：点“传送到此处”时若隧道不可达，App 会通过 `localdevvpn://enable?scheme=fakelocation` 自动唤起 LocalDevVPN 启动隧道，界面显示“正在启用调试组件…”，隧道就绪后自动继续传送；点“恢复”还原真实定位后，App 会通过 `localdevvpn://disable?scheme=fakelocation` 立即断开 LocalDevVPN。
+   - 未安装 LocalDevVPN 时，首次启动与横幅点按都会提示并提供“去 App Store 安装”按钮。StosVPN 无此接口，需手动开启。
 3. **开发者模式**
    - 设置 → 隐私与安全性 → 开发者模式 → 打开并重启。
 4. **开发者镜像（首次使用可能需要）**
@@ -65,22 +66,23 @@ cd FakeLocation
 ## 安装与首次使用
 
 1. 用 SideStore/AltStore 导入 `FakeLocation.ipa` 并安装。
-2. 打开 StosVPN 或 LocalDevVPN，确认 VPN 图标已出现。
+2. 在 App Store 安装 LocalDevVPN（免费）并允许其添加 VPN 配置。首次启动 FakeLocation 时会直接给出安装入口。
 3. 打开 FakeLocation：
    - 首次启动会自动打开设置页。
    - 点“检测”，确认“隧道可达”。
 4. 完成配对，二选一：
    - **iOS 27+**：点“开始本机配对”，保持 Wi-Fi；然后到 **设置 → 隐私与安全性 → 开发者模式 → 与主机配对**，选择 FakeLocation，输入锁屏密码；App 会显示 6 位验证码，填入系统提示。
    - **iOS 26**：在电脑上用 RemotePairing 工具（如 `idevice_pair`）生成 RPPairing 文件，传到设备后点“导入 RPPairing 文件…”。本机配对在 iOS 26 不可用。
-5. 回到地图：搜索地点、点按地图或输入坐标，点“传送到此处”。
+5. 回到地图：搜索地点、点按地图或输入坐标，点“传送到此处”。隧道未连接时会自动启用 LocalDevVPN（显示“正在启用调试组件…”），随后自动传送。
 6. 首次传送时允许定位权限；建议选择“始终”，否则切换到其他 App 后模拟可能中断。
-7. 需要还原时点“恢复”。
+7. 需要还原时点“恢复”，定位恢复后会立即断开 LocalDevVPN。
 
 ## 常见问题
 
 | 现象 | 处理 |
 | --- | --- |
-| 隧道不可达 | 点横幅或设置里的“一键连接 LocalDevVPN”自动连接；或确认 StosVPN / LocalDevVPN 已连接；关闭其他占用 VPN 的工具；重新点“检测”。 |
+| 隧道不可达 | 点“传送到此处”会自动唤起 LocalDevVPN；也可点横幅或设置里的“一键连接 LocalDevVPN”。若仍失败，确认 LocalDevVPN 已连接、关闭其他占用 VPN 的工具后重新检测。 |
+| 未安装 LocalDevVPN | 首次启动或点横幅时会提示“去 App Store 安装”（免费）。若所在地区无法下载，可从 [GitHub](https://github.com/jkcoxson/LocalDevVPN) 侧载（需要付费证书）。 |
 | 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |
 | 配对文件无效 | 必须是 RPPairing（XML/Binary plist）文件；普通 lockdown 配对记录不能导入。 |
 | DDI 尚未挂载 | 用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。 |

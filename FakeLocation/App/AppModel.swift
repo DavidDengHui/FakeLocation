@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published var showSettings = false
     @Published private(set) var tunnelState: TunnelState = .unknown
     @Published private(set) var isLinkingVPN = false
+    @Published private(set) var activityText: String?
+    @Published var showVPNInstallPrompt = false
     @Published private(set) var lastProbeDetail = ""
     @Published private(set) var lastDiagnostic = ""
     @Published var errorMessage: String?
@@ -28,7 +30,6 @@ final class AppModel: ObservableObject {
     let monitor = BackgroundKeeper()
 
     private var keepalive: Task<Void, Never>?
-    private var pendingApplyAfterVPN = false
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
 
@@ -120,6 +121,7 @@ final class AppModel: ObservableObject {
                 isSimulating = false
                 appliedCoordinate = nil
                 monitor.stop()
+                disconnectLocalDevVPN()
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 lastDiagnostic = await LocationEngine.lastFailureDetails()
@@ -133,51 +135,87 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func connectLoopbackVPN(thenApply: Bool = false) {
+    func connectLoopbackVPN() {
         guard !isLinkingVPN, !isBusy else { return }
-        guard LoopbackVPNLink.isProviderInstalled else {
-            errorMessage = "未检测到 LocalDevVPN。请侧载 LocalDevVPN（github.com/jkcoxson/LocalDevVPN），或手动开启 StosVPN 后重试。"
-            return
-        }
-        pendingApplyAfterVPN = thenApply
-        isLinkingVPN = true
-        tunnelState = .checking
-        lastProbeDetail = "正在唤起 LocalDevVPN，等待自动跳回…"
         Task {
-            guard await LoopbackVPNLink.enable() else {
-                isLinkingVPN = false
-                pendingApplyAfterVPN = false
-                errorMessage = "无法打开 LocalDevVPN，请手动开启后重试。"
-                return
-            }
+            guard requireVPNProvider() else { return }
+            _ = await enableVPNAndWait()
         }
+    }
+
+    func openLocalDevVPNStore() {
+        Task { await LoopbackVPNLink.openAppStore() }
     }
 
     func handleOpenURL(_ url: URL) {
         guard url.scheme == LoopbackVPNLink.callbackScheme else { return }
-        Task { await resumeAfterVPN() }
+        Task {
+            // Apply and connect flows poll the tunnel themselves while the
+            // LocalDevVPN callback lands; only refresh when idle.
+            guard !isBusy, !isLinkingVPN else { return }
+            let probe = await NetworkStatus.probe()
+            lastProbeDetail = probe.detail
+            tunnelState = probe.reachable ? .online : .offline
+        }
     }
 
-    private func resumeAfterVPN() async {
-        defer { isLinkingVPN = false }
-        var reachable = false
-        for _ in 0..<8 {
+    private func requireVPNProvider() -> Bool {
+        if LoopbackVPNLink.isProviderInstalled { return true }
+        showVPNInstallPrompt = true
+        return false
+    }
+
+    private func enableVPNAndWait() async -> Bool {
+        isLinkingVPN = true
+        activityText = "正在启用调试组件…"
+        tunnelState = .checking
+        lastProbeDetail = "正在唤起 LocalDevVPN 启动调试组件…"
+        defer {
+            isLinkingVPN = false
+            if !isBusy { activityText = nil }
+        }
+        guard await LoopbackVPNLink.enable() else {
+            tunnelState = .offline
+            errorMessage = "无法打开 LocalDevVPN，请手动开启后重试。"
+            return false
+        }
+        // LocalDevVPN starts the tunnel, then reopens fakelocation:// after
+        // about a second. Poll until the loopback port answers.
+        for _ in 0..<20 {
             let probe = await NetworkStatus.probe(timeout: 1.5)
             lastProbeDetail = probe.detail
             if probe.reachable {
-                reachable = true
-                break
+                tunnelState = .online
+                return true
             }
             try? await Task.sleep(for: .milliseconds(700))
         }
-        tunnelState = reachable ? .online : .offline
-        let shouldApply = pendingApplyAfterVPN
-        pendingApplyAfterVPN = false
-        guard reachable else {
-            errorMessage = FakeLocationError.tunnelUnavailable.localizedDescription
-            return
+        tunnelState = .offline
+        errorMessage = FakeLocationError.tunnelUnavailable.localizedDescription
+            + "\n请确认已在 LocalDevVPN 中允许 VPN 配置后重新尝试。"
+        return false
+    }
+
+    private func ensureTunnelReady() async -> Bool {
+        if tunnelState != .online {
+            let probe = await NetworkStatus.probe()
+            lastProbeDetail = probe.detail
+            tunnelState = probe.reachable ? .online : .offline
         }
-        if shouldApply { apply() }
+        if tunnelState == .online { return true }
+        guard requireVPNProvider() else { return false }
+        return await enableVPNAndWait()
+    }
+
+    private func disconnectLocalDevVPN() {
+        guard LoopbackVPNLink.isProviderInstalled else { return }
+        Task {
+            lastProbeDetail = "正在断开 LocalDevVPN…"
+            guard await LoopbackVPNLink.disable() else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            tunnelState = .offline
+            lastProbeDetail = "已断开 LocalDevVPN"
+        }
     }
 
     func checkTunnel() async {
@@ -221,20 +259,16 @@ final class AppModel: ObservableObject {
         lastDiagnostic = ""
         keepalive?.cancel()
         keepalive = nil
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            activityText = nil
+        }
         do {
             try ensurePairing()
-            if tunnelState != .online {
-                let probe = await NetworkStatus.probe()
-                lastProbeDetail = probe.detail
-                tunnelState = probe.reachable ? .online : .offline
-                guard probe.reachable else {
-                    isBusy = false
-                    connectLoopbackVPN(thenApply: true)
-                    return
-                }
-            }
+            guard await ensureTunnelReady() else { return }
+            activityText = "正在传送位置…"
             try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
+            activityText = nil
             appliedCoordinate = target
             isSimulating = true
             monitor.start()

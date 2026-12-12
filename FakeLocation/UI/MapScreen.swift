@@ -51,6 +51,12 @@ struct MapScreen: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        .alert("需要 LocalDevVPN", isPresented: $model.showVPNInstallPrompt) {
+            Button("去 App Store 安装") { model.openLocalDevVPNStore() }
+            Button("稍后", role: .cancel) {}
+        } message: {
+            Text("“虚拟定位”通过 LocalDevVPN 建立本机 10.7.0.1 调试隧道，请先在 App Store 免费安装并允许其添加 VPN 配置，再回到这里点击“传送到此处”。若所在地区无法下载，可在 github.com/jkcoxson/LocalDevVPN 侧载安装。")
+        }
         .onAppear {
             guard !didAppear else { return }
             didAppear = true
@@ -96,6 +102,19 @@ struct MapScreen: View {
                 connectionBanner
             }
             Spacer(minLength: 0)
+            if let activity = model.activityText {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(activity)
+                        .font(.subheadline.weight(.medium))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .glassPanel(cornerRadius: 18)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
             mapControls
             bottomCard
         }
@@ -222,7 +241,7 @@ struct MapScreen: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(bannerTitle)
                         .font(.subheadline.weight(.semibold))
-                    Text(model.pairing.hasPairing ? "点按自动唤起 LocalDevVPN 连接并跳回" : "点按这里完成配对或导入配对文件")
+                    Text(bannerSubtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -249,8 +268,15 @@ struct MapScreen: View {
     }
 
     private var bannerTitle: String {
+        if let activity = model.activityText { return activity }
         if model.isLinkingVPN { return "正在连接 LocalDevVPN…" }
         return model.pairing.hasPairing ? "回环 VPN 未连接" : "尚未完成设备配对"
+    }
+
+    private var bannerSubtitle: String {
+        guard model.pairing.hasPairing else { return "点按这里完成配对或导入配对文件" }
+        if !LoopbackVPNLink.isProviderInstalled { return "未安装 LocalDevVPN，点按前往 App Store" }
+        return "点按自动唤起 LocalDevVPN 连接并跳回"
     }
 
     private var mapControls: some View {

@@ -20,15 +20,21 @@ struct SettingsView: View {
                         }
                         .disabled(model.isBusy || pairing.isBusy)
                     }
-                    Button { model.connectLoopbackVPN() } label: {
-                        Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
+                    if LoopbackVPNLink.isProviderInstalled {
+                        Button { model.connectLoopbackVPN() } label: {
+                            Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
+                        }
+                        .disabled(model.isLinkingVPN || model.isBusy)
+                    } else {
+                        Button { model.openLocalDevVPNStore() } label: {
+                            Label("安装 LocalDevVPN（App Store）", systemImage: "arrow.down.circle")
+                        }
                     }
-                    .disabled(model.isLinkingVPN || model.isBusy)
                     backgroundRow
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("FakeLocation 不包含 VPN 扩展。安装 LocalDevVPN 后可一键连接并自动跳回；也可手动开启 StosVPN。本机隧道地址为 10.7.0.1:49152。")
+                    Text("FakeLocation 不包含 VPN 扩展，依赖 LocalDevVPN 建立本机隧道：点“传送到此处”时自动启用，恢复真实定位后自动断开。本机隧道地址为 10.7.0.1:49152。")
                 }
 
                 Section {
@@ -43,11 +49,11 @@ struct SettingsView: View {
 
                 Section {
                     VStack(alignment: .leading, spacing: 9) {
-                        step(1, "打开 StosVPN 或 LocalDevVPN，确认 VPN 已连接。")
+                        step(1, "从 App Store 安装 LocalDevVPN（免费），并允许其添加 VPN 配置。")
                         step(2, "完成设备配对，或导入 RPPairing 配对文件。")
-                        step(3, "在地图上选点，点“传送到此处”。")
+                        step(3, "在地图上选点，点“传送到此处”，App 会自动启用调试组件。")
                         step(4, "首次使用若提示 DDI：用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。")
-                        step(5, "要在切换 App 后继续模拟，请把定位权限设为“始终”。")
+                        step(5, "点“恢复”还原真实定位后会自动断开 VPN；切换 App 继续模拟需“始终”定位权限。")
                     }
                     .padding(.vertical, 2)
                 } header: {
