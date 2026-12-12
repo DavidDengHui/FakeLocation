@@ -36,7 +36,8 @@ com.apple.dt.simulatelocation
    - 必须完成一次 Xcode 首次启动并同意许可；`xcode-select -p` 应指向 `Xcode.app/Contents/Developer`。
 2. **回环 VPN（必需）**
    - 设备上安装并开启 StosVPN、LocalDevVPN 或同类工具，使 `10.7.0.1:49152` 可达。
-   - FakeLocation 自身不创建 VPN。没有回环 VPN 时无法连接开发者服务。
+   - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。没有回环 VPN 时无法连接开发者服务。
+   - **自动连接**：安装 LocalDevVPN 后，隧道不可达时点横幅或“一键连接 LocalDevVPN”，App 会通过 `localdevvpn://enable?scheme=fakelocation` 唤起它启动隧道，LocalDevVPN 完成后自动跳回 FakeLocation 并继续传送。StosVPN 无此接口，需手动开启。
 3. **开发者模式**
    - 设置 → 隐私与安全性 → 开发者模式 → 打开并重启。
 4. **开发者镜像（首次使用可能需要）**
@@ -79,7 +80,7 @@ cd FakeLocation
 
 | 现象 | 处理 |
 | --- | --- |
-| 隧道不可达 | 确认 StosVPN / LocalDevVPN 已连接；关闭其他占用 VPN 的工具；重新点“检测”。 |
+| 隧道不可达 | 点横幅或设置里的“一键连接 LocalDevVPN”自动连接；或确认 StosVPN / LocalDevVPN 已连接；关闭其他占用 VPN 的工具；重新点“检测”。 |
 | 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |
 | 配对文件无效 | 必须是 RPPairing（XML/Binary plist）文件；普通 lockdown 配对记录不能导入。 |
 | DDI 尚未挂载 | 用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。 |

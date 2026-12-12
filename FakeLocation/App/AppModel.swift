@@ -19,6 +19,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var showSettings = false
     @Published private(set) var tunnelState: TunnelState = .unknown
+    @Published private(set) var isLinkingVPN = false
     @Published private(set) var lastProbeDetail = ""
     @Published private(set) var lastDiagnostic = ""
     @Published var errorMessage: String?
@@ -27,6 +28,7 @@ final class AppModel: ObservableObject {
     let monitor = BackgroundKeeper()
 
     private var keepalive: Task<Void, Never>?
+    private var pendingApplyAfterVPN = false
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
 
@@ -131,6 +133,53 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func connectLoopbackVPN(thenApply: Bool = false) {
+        guard !isLinkingVPN, !isBusy else { return }
+        guard LoopbackVPNLink.isProviderInstalled else {
+            errorMessage = "未检测到 LocalDevVPN。请侧载 LocalDevVPN（github.com/jkcoxson/LocalDevVPN），或手动开启 StosVPN 后重试。"
+            return
+        }
+        pendingApplyAfterVPN = thenApply
+        isLinkingVPN = true
+        tunnelState = .checking
+        lastProbeDetail = "正在唤起 LocalDevVPN，等待自动跳回…"
+        Task {
+            guard await LoopbackVPNLink.enable() else {
+                isLinkingVPN = false
+                pendingApplyAfterVPN = false
+                errorMessage = "无法打开 LocalDevVPN，请手动开启后重试。"
+                return
+            }
+        }
+    }
+
+    func handleOpenURL(_ url: URL) {
+        guard url.scheme == LoopbackVPNLink.callbackScheme else { return }
+        Task { await resumeAfterVPN() }
+    }
+
+    private func resumeAfterVPN() async {
+        defer { isLinkingVPN = false }
+        var reachable = false
+        for _ in 0..<8 {
+            let probe = await NetworkStatus.probe(timeout: 1.5)
+            lastProbeDetail = probe.detail
+            if probe.reachable {
+                reachable = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        tunnelState = reachable ? .online : .offline
+        let shouldApply = pendingApplyAfterVPN
+        pendingApplyAfterVPN = false
+        guard reachable else {
+            errorMessage = FakeLocationError.tunnelUnavailable.localizedDescription
+            return
+        }
+        if shouldApply { apply() }
+    }
+
     func checkTunnel() async {
         if tunnelState == .checking { return }
         tunnelState = .checking
@@ -179,7 +228,11 @@ final class AppModel: ObservableObject {
                 let probe = await NetworkStatus.probe()
                 lastProbeDetail = probe.detail
                 tunnelState = probe.reachable ? .online : .offline
-                guard probe.reachable else { throw FakeLocationError.tunnelUnavailable }
+                guard probe.reachable else {
+                    isBusy = false
+                    connectLoopbackVPN(thenApply: true)
+                    return
+                }
             }
             try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
             appliedCoordinate = target

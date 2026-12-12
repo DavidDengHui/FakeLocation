@@ -20,11 +20,15 @@ struct SettingsView: View {
                         }
                         .disabled(model.isBusy || pairing.isBusy)
                     }
+                    Button { model.connectLoopbackVPN() } label: {
+                        Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
+                    }
+                    .disabled(model.isLinkingVPN || model.isBusy)
                     backgroundRow
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("FakeLocation 不包含 VPN 扩展。请先安装并开启 StosVPN 或 LocalDevVPN，本机隧道地址为 10.7.0.1:49152。")
+                    Text("FakeLocation 不包含 VPN 扩展。安装 LocalDevVPN 后可一键连接并自动跳回；也可手动开启 StosVPN。本机隧道地址为 10.7.0.1:49152。")
                 }
 
                 Section {

@@ -209,23 +209,36 @@ struct MapScreen: View {
     private var connectionBanner: some View {
         Button {
             searchFocused = false
-            model.showSettings = true
+            if model.pairing.hasPairing {
+                model.connectLoopbackVPN()
+            } else {
+                model.showSettings = true
+            }
         } label: {
             HStack(spacing: 11) {
                 Image(systemName: model.pairing.hasPairing ? "wifi.exclamationmark" : "link.badge.plus")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.warning)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.pairing.hasPairing ? "回环 VPN 未连接" : "尚未完成设备配对")
+                    Text(bannerTitle)
                         .font(.subheadline.weight(.semibold))
-                    Text(model.pairing.hasPairing ? "打开 StosVPN 或 LocalDevVPN 后重试" : "点按这里完成配对或导入配对文件")
+                    Text(model.pairing.hasPairing ? "点按自动唤起 LocalDevVPN 连接并跳回" : "点按这里完成配对或导入配对文件")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
+                if model.pairing.hasPairing {
+                    Button("设置") {
+                        searchFocused = false
+                        model.showSettings = true
+                    }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .buttonStyle(.borderless)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -233,6 +246,11 @@ struct MapScreen: View {
         }
         .buttonStyle(.plain)
         .glassPanel(cornerRadius: 18, tint: Theme.warning.opacity(0.16))
+    }
+
+    private var bannerTitle: String {
+        if model.isLinkingVPN { return "正在连接 LocalDevVPN…" }
+        return model.pairing.hasPairing ? "回环 VPN 未连接" : "尚未完成设备配对"
     }
 
     private var mapControls: some View {

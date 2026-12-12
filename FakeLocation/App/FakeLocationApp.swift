@@ -13,6 +13,7 @@ struct FakeLocationApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { model.refresh() }
                 }
+                .onOpenURL { url in model.handleOpenURL(url) }
         }
     }
 }
