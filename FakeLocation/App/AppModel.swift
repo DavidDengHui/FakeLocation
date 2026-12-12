@@ -181,6 +181,16 @@ final class AppModel: ObservableObject {
                         throw FakeLocationError.clearSimulationFailed
                     }
                 } else if cellularFlow {
+                    // Same sequence as manual, with shortcuts instead of prompts.
+                    guard await switchCellularData(off: false) else {
+                        throw FakeLocationError.clearSimulationFailed
+                    }
+                    let pre = await NetworkStatus.probe(timeout: 2)
+                    if !pre.reachable {
+                        guard await ensureVPNInterface(force: true) else {
+                            throw FakeLocationError.tunnelUnavailable
+                        }
+                    }
                     guard await switchCellularData(off: true) else {
                         throw FakeLocationError.clearSimulationFailed
                     }
@@ -190,15 +200,17 @@ final class AppModel: ObservableObject {
                 appliedCoordinate = nil
                 monitor.stop()
                 updateJoystickLoop()
-                if cellularFlow && !cellularManual {
+                let wasManualCellular = cellularFlow && cellularManual
+                let wasAutoCellular = cellularFlow && !cellularManual
+                if wasAutoCellular {
+                    disconnectLocalDevVPN()
                     _ = await switchCellularData(off: false)
                 }
-                let wasManualCellular = cellularFlow && cellularManual
                 cellularFlow = false
                 cellularPrompt = nil
                 if wasManualCellular {
                     finishManualCellularSession()
-                } else {
+                } else if !wasAutoCellular {
                     disconnectLocalDevVPN()
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -683,6 +695,9 @@ final class AppModel: ObservableObject {
                             return
                         }
                     }
+                    // A restore may have taken over mid-round; leave the data
+                    // state to it instead of racing its own off/on sequence.
+                    guard !Task.isCancelled, !self.isBusy else { return }
                     _ = await self.switchCellularData(off: false)
                 }
             }
