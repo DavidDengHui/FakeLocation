@@ -1,0 +1,228 @@
+import SwiftUI
+import UIKit
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var model: AppModel
+    @ObservedObject var pairing: PairingService
+    @State private var importing = false
+    @State private var confirmForget = false
+    @State private var importError: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    tunnelRow
+                    if !model.isSimulating {
+                        Button { model.testConnection() } label: {
+                            Label("测试完整连接", systemImage: "bolt.horizontal.circle")
+                        }
+                        .disabled(model.isBusy || pairing.isBusy)
+                    }
+                    backgroundRow
+                } header: {
+                    Text("连接状态")
+                } footer: {
+                    Text("FakeLocation 不包含 VPN 扩展。请先安装并开启 StosVPN 或 LocalDevVPN，本机隧道地址为 10.7.0.1:49152。")
+                }
+
+                Section {
+                    pairingContent
+                } header: {
+                    Text("设备配对")
+                } footer: {
+                    Text(pairing.hasPairing && model.isSimulating
+                         ? "模拟中不能删除配对。请先恢复真实定位。"
+                         : pairing.status)
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 9) {
+                        step(1, "打开 StosVPN 或 LocalDevVPN，确认 VPN 已连接。")
+                        step(2, "完成设备配对，或导入 RPPairing 配对文件。")
+                        step(3, "在地图上选点，点“传送到此处”。")
+                        step(4, "首次使用若提示 DDI：用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。")
+                        step(5, "要在切换 App 后继续模拟，请把定位权限设为“始终”。")
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text("使用步骤")
+                }
+
+                if !model.lastDiagnostic.isEmpty {
+                    Section("诊断") {
+                        Text(model.lastDiagnostic)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+
+                Section {
+                    LabeledContent("版本", value: appVersion)
+                    LabeledContent("地图", value: "Apple MapKit")
+                    LabeledContent("定位协议", value: "Aurora Location / idevice (MIT)")
+                    Text("不收集数据，不包含授权、订阅或广告。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("关于")
+                }
+            }
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $importing) {
+                DocumentPicker { url in
+                    importing = false
+                    do {
+                        try pairing.importFile(url)
+                        Task { await model.checkTunnel() }
+                    } catch {
+                        importError = error.localizedDescription
+                    }
+                } onCancel: {
+                    importing = false
+                }
+            }
+            .alert("导入失败", isPresented: Binding(
+                get: { importError != nil },
+                set: { if !$0 { importError = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(importError ?? "")
+            }
+            .confirmationDialog("删除配对文件？", isPresented: $confirmForget, titleVisibility: .visible) {
+                Button("删除配对", role: .destructive) { pairing.forget() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后需要重新配对才能继续使用。")
+            }
+        }
+    }
+
+    private var tunnelRow: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(tunnelColor)
+                .frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.tunnelTitle)
+                if !model.lastProbeDetail.isEmpty {
+                    Text(model.lastProbeDetail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Button("检测") {
+                Task { await model.checkTunnel() }
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.tunnelState == .checking)
+        }
+    }
+
+    private var backgroundRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Image(systemName: model.monitor.canRunInBackground ? "location.fill" : "location.slash")
+                    .foregroundStyle(model.monitor.canRunInBackground ? Theme.success : .secondary)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("后台保持")
+                    Text("切换 App 后继续模拟需要“始终”定位权限")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(model.backgroundDescription)
+                    .foregroundStyle(.secondary)
+            }
+            if model.monitor.authorization != .authorizedAlways {
+                Button("打开系统设置") { openSystemSettings() }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pairingContent: some View {
+        if pairing.isBusy {
+            if let pin = pairing.pin {
+                VStack(spacing: 8) {
+                    Text(pin)
+                        .font(.system(size: 38, weight: .bold, design: .monospaced))
+                        .tracking(10)
+                    Text("在系统验证码提示中输入上面的 6 位数字")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+            Text(pairing.status)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button("取消配对", role: .destructive) { pairing.cancel() }
+        } else if pairing.hasPairing {
+            Label("已保存配对文件", systemImage: "checkmark.seal.fill")
+                .foregroundStyle(.green)
+            Button { importing = true } label: {
+                Label("导入其他配对文件…", systemImage: "doc.badge.plus")
+            }
+            Button("删除并重新配对", role: .destructive) { confirmForget = true }
+                .disabled(model.isSimulating)
+        } else {
+            Button { pairing.start() } label: {
+                Label("开始本机配对（iOS 27+）", systemImage: "pin.badge.checkmark")
+            }
+            Button { importing = true } label: {
+                Label("导入 RPPairing 文件…", systemImage: "doc.badge.plus")
+            }
+            Text("本机配对：保持 Wi-Fi 与回环 VPN 连接，然后打开 设置 > 隐私与安全性 > 开发者模式 > 与主机配对，选择 FakeLocation。iOS 26 请导入由电脑生成的 RPPairing 文件。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func step(_ index: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Text("\(index)")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(Theme.accent, in: Circle())
+            Text(text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(version) (\(build))"
+    }
+
+    private var tunnelColor: Color {
+        switch model.tunnelState {
+        case .online: return Theme.success
+        case .checking: return Theme.warning
+        case .offline: return Theme.danger
+        case .unknown: return .secondary
+        }
+    }
+
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+}

@@ -1,0 +1,111 @@
+# FakeLocation
+
+一个独立实现的 iOS 位置模拟 App：Apple 地图选点，一键把本机开发者定位服务切换到指定坐标，支持恢复真实定位。界面采用 iOS 26 的 Liquid Glass 风格，功能保持简单。
+
+- 显示名称：中文环境 `虚拟定位`，其他语言 `Fake Location`
+- Bundle ID：`com.ddh.FakeLocation`
+- 最低系统：iOS 18.0（Liquid Glass 外观在 iOS 26+ 生效，旧系统自动使用毛玻璃回退）
+- 不包含授权、订阅、免费次数、账号、广告或统计
+- 不包含 Network Extension；依赖外部本机回环 VPN（StosVPN / LocalDevVPN 等）
+- 定位协议基于 MIT 许可的 [Aurora Location](https://github.com/auroralabs/aurora-location) 与 `idevice`，见 `THIRD_PARTY_NOTICES.md`
+
+> 仅用于你自己的设备上的开发与测试。请遵守当地法律和目标服务的使用条款。本项目与 Mirage 无关联，未使用其二进制、代码或授权逻辑。
+
+## 工作原理
+
+```
+FakeLocation
+  │  TCP 10.7.0.1:49152（由外部回环 VPN 暴露本机开发者服务）
+  ▼
+RemotePairing（RPPairing，pair-verify / pair-setup）
+  ▼
+CDTunnel（TLS-PSK）→ RSD → DTX
+  ▼
+com.apple.dt.simulatelocation
+  setLocation(lat, lon) / clearLocation()
+```
+
+配对文件（RPPairing）是 FakeLocation 作为“主机”与设备之间的长期凭据，保存在 App 沙盒的 Application Support 中（文件保护 + 排除备份）。模拟期间每 5 秒重发一次坐标并保持 DVT 会话；切换到其他 App 后，依靠“始终”定位权限与后台定位模式让进程继续运行。
+
+坐标系：地图点选、搜索与界面显示使用 GCJ-02（苹果/高德/腾讯中国地图）。发送给开发者服务前自动转换为 WGS-84，因为 iOS 定位服务在输出时会再叠加一次 GCJ 偏移，不转换会产生约 500–1000 米偏差。手动输入坐标时可在“输入坐标”页选择 GCJ-02 或 WGS-84；搜索框支持 `wgs:纬度,经度` 前缀直接输入 WGS-84。境外坐标不做转换。
+
+## 前置条件
+
+1. **一台安装 Xcode 的 Mac（用于构建）**
+   - Xcode 26.4 或更新版本，需包含 iOS 26 SDK；推荐 Xcode 27。
+   - 必须完成一次 Xcode 首次启动并同意许可；`xcode-select -p` 应指向 `Xcode.app/Contents/Developer`。
+2. **回环 VPN（必需）**
+   - 设备上安装并开启 StosVPN、LocalDevVPN 或同类工具，使 `10.7.0.1:49152` 可达。
+   - FakeLocation 自身不创建 VPN。没有回环 VPN 时无法连接开发者服务。
+3. **开发者模式**
+   - 设置 → 隐私与安全性 → 开发者模式 → 打开并重启。
+4. **开发者镜像（首次使用可能需要）**
+   - 若 App 提示 “DDI 尚未挂载”，用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。
+5. **侧载工具**
+   - SideStore / AltStore（推荐），用于给未签名 IPA 签名并安装。
+
+## 构建未签名 IPA
+
+```bash
+cd FakeLocation
+./scripts/build_unsigned_ipa.sh
+```
+
+产物：`build/FakeLocation.ipa`。
+
+脚本会：
+
+1. 用项目内置的 `Tools/xcodegen/bin/xcodegen` 生成 `FakeLocation.xcodeproj`；
+2. 用 `xcodebuild` 以 `Release` / `iphoneos` 构建，显式关闭代码签名；
+3. 将 `FakeLocation.app` 放入 `Payload/` 并压缩为 IPA。
+
+如需在 Xcode 中直接运行，打开生成的工程，选择自己的 Team（免费 Apple ID 也可以），连接设备运行即可。免费签名 7 天有效，SideStore 会自动续签。
+
+## 安装与首次使用
+
+1. 用 SideStore/AltStore 导入 `FakeLocation.ipa` 并安装。
+2. 打开 StosVPN 或 LocalDevVPN，确认 VPN 图标已出现。
+3. 打开 FakeLocation：
+   - 首次启动会自动打开设置页。
+   - 点“检测”，确认“隧道可达”。
+4. 完成配对，二选一：
+   - **iOS 27+**：点“开始本机配对”，保持 Wi-Fi；然后到 **设置 → 隐私与安全性 → 开发者模式 → 与主机配对**，选择 FakeLocation，输入锁屏密码；App 会显示 6 位验证码，填入系统提示。
+   - **iOS 26**：在电脑上用 RemotePairing 工具（如 `idevice_pair`）生成 RPPairing 文件，传到设备后点“导入 RPPairing 文件…”。本机配对在 iOS 26 不可用。
+5. 回到地图：搜索地点、点按地图或输入坐标，点“传送到此处”。
+6. 首次传送时允许定位权限；建议选择“始终”，否则切换到其他 App 后模拟可能中断。
+7. 需要还原时点“恢复”。
+
+## 常见问题
+
+| 现象 | 处理 |
+| --- | --- |
+| 隧道不可达 | 确认 StosVPN / LocalDevVPN 已连接；关闭其他占用 VPN 的工具；重新点“检测”。 |
+| 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |
+| 配对文件无效 | 必须是 RPPairing（XML/Binary plist）文件；普通 lockdown 配对记录不能导入。 |
+| DDI 尚未挂载 | 用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。 |
+| 切换 App 后定位恢复 | 把定位权限改为“始终”；不要手动划掉 FakeLocation；保持回环 VPN 连接。 |
+| 免费签名过期 | 用 SideStore 刷新签名。 |
+| 中国地图里模拟位置偏移几百米 | 使用 1.0 (3) 及以上版本（自动 GCJ-02/WGS-84 换算）。手动输入坐标时选对坐标系：GPS 设备/Google 地球为 WGS-84，高德/腾讯/苹果中国地图为 GCJ-02。 |
+
+## 目录
+
+```
+FakeLocation/
+├── FakeLocation/
+│   ├── App/              # 入口与状态模型
+│   ├── Core/             # 配对、隧道、定位引擎、后台保持
+│   ├── Models/           # 坐标与错误
+│   ├── Storage/          # 配对文件安全存储
+│   ├── UI/               # 地图与 Liquid Glass 界面
+│   └── Resources/        # Info.plist、AppIcon
+├── Vendor/idevice/       # 预编译 idevice FFI（MIT）
+├── Tools/xcodegen/       # 项目生成器（无需系统安装）
+├── scripts/              # 未签名 IPA 构建脚本
+├── project.yml
+├── LICENSE
+└── THIRD_PARTY_NOTICES.md
+```
+
+## 许可
+
+本项目沿用 MIT 许可发布。定位协议实现的部分代码与静态库来自 Aurora Location / Locus / idevice，均为 MIT 许可；完整声明见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。

@@ -1,0 +1,517 @@
+import CoreLocation
+import MapKit
+import SwiftUI
+import UIKit
+
+struct MapScreen: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var camera: MapCameraPosition = .region(Self.region(around: .beijing))
+    @State private var didAppear = false
+    @State private var query = ""
+    @State private var results: [MKMapItem] = []
+    @State private var searchMessage: String?
+    @State private var isSearching = false
+    @State private var searchTask: Task<Void, Never>?
+    @State private var geocodeTask: Task<Void, Never>?
+    @State private var showCoordinateEntry = false
+    @State private var showSavedPlaces = false
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        ZStack {
+            map
+            overlay
+        }
+        .background(Color(uiColor: .systemBackground))
+        .sheet(isPresented: $model.showSettings) {
+            SettingsView(model: model, pairing: model.pairing)
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCoordinateEntry) {
+            CoordinateEntryView { coordinate, name in
+                select(coordinate, name: name, focus: true)
+            }
+        }
+        .sheet(isPresented: $showSavedPlaces) {
+            SavedPlacesView(model: model) { place in
+                select(place.coordinate, name: place.name, focus: true)
+            }
+        }
+        .alert("操作未完成", isPresented: Binding(
+            get: { model.errorMessage != nil },
+            set: { if !$0 { model.errorMessage = nil } }
+        )) {
+            if model.tunnelState == .offline || !model.pairing.hasPairing {
+                Button("打开设置") {
+                    model.errorMessage = nil
+                    model.showSettings = true
+                }
+            }
+            Button("好", role: .cancel) { model.errorMessage = nil }
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
+        .onAppear {
+            guard !didAppear else { return }
+            didAppear = true
+            camera = .region(Self.region(around: model.selected))
+        }
+    }
+
+    private var map: some View {
+        MapReader { proxy in
+            Map(position: $camera) {
+                Annotation("", coordinate: model.selected.mapCoordinate) {
+                    SelectionPin(applied: model.isSimulating && model.appliedCoordinate == model.selected)
+                        .allowsHitTesting(false)
+                }
+                if let applied = model.appliedCoordinate, applied != model.selected {
+                    Annotation("", coordinate: applied.mapCoordinate) {
+                        AppliedPin()
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .mapStyle(.standard(elevation: .flat))
+            .ignoresSafeArea()
+            .gesture(
+                SpatialTapGesture()
+                    .onEnded { value in
+                        guard let location = proxy.convert(value.location, from: .local) else { return }
+                        let coordinate = Coordinate(latitude: location.latitude, longitude: location.longitude)
+                        guard coordinate.isValid else { return }
+                        select(coordinate, name: nil, focus: false)
+                    }
+            )
+        }
+    }
+
+    private var overlay: some View {
+        VStack(spacing: 12) {
+            topBar
+            if isSearching || !results.isEmpty || searchMessage != nil {
+                resultsPanel
+            }
+            if !model.pairing.hasPairing || model.tunnelState == .offline {
+                connectionBanner
+            }
+            Spacer(minLength: 0)
+            mapControls
+            bottomCard
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("搜索地点或输入坐标", text: $query,
+                          prompt: Text("搜索地点或输入坐标").foregroundStyle(.secondary))
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .onSubmit { runSearch() }
+                    .onChange(of: query) { _, _ in
+                        searchTask?.cancel()
+                        if searchMessage != nil { searchMessage = nil }
+                        if !results.isEmpty { results = [] }
+                    }
+                if isSearching {
+                    ProgressView().controlSize(.small)
+                } else if !query.isEmpty {
+                    Button {
+                        query = ""
+                        results = []
+                        searchMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 50)
+            .glassCapsule(tint: .white.opacity(0.10), interactive: true)
+
+            MapCircleButton(icon: "slider.horizontal.3", label: "设置") {
+                searchFocused = false
+                model.showSettings = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var resultsPanel: some View {
+        VStack(spacing: 0) {
+            if let searchMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Text(searchMessage).font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+            } else if results.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("正在搜索…").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(14)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(results.enumerated()), id: \.offset) { index, item in
+                            Button { choose(item) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "mappin")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .frame(width: 24)
+                                        .foregroundStyle(Theme.accent)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name ?? "未命名地点")
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                        if let title = item.placemark.title {
+                                            Text(title)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if index < results.count - 1 {
+                                Divider().padding(.leading, 50)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+        }
+        .glassPanel(cornerRadius: 22)
+    }
+
+    private var connectionBanner: some View {
+        Button {
+            searchFocused = false
+            model.showSettings = true
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: model.pairing.hasPairing ? "wifi.exclamationmark" : "link.badge.plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.warning)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.pairing.hasPairing ? "回环 VPN 未连接" : "尚未完成设备配对")
+                        .font(.subheadline.weight(.semibold))
+                    Text(model.pairing.hasPairing ? "打开 StosVPN 或 LocalDevVPN 后重试" : "点按这里完成配对或导入配对文件")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .glassPanel(cornerRadius: 18, tint: Theme.warning.opacity(0.16))
+    }
+
+    private var mapControls: some View {
+        HStack {
+            Spacer()
+            VStack(spacing: 10) {
+                MapCircleButton(icon: "location.fill", label: "回到我的位置") { locateMe() }
+                MapCircleButton(icon: "number", label: "输入坐标") {
+                    searchFocused = false
+                    showCoordinateEntry = true
+                }
+                MapCircleButton(icon: "bookmark.fill", label: "收藏地点") {
+                    searchFocused = false
+                    showSavedPlaces = true
+                }
+            }
+        }
+    }
+
+    private var bottomCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if model.isSimulating, model.appliedCoordinate != model.selected {
+                        Text("待传送")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.warning)
+                    }
+                    Text(model.selectedName)
+                        .font(.title3.weight(.bold))
+                        .lineLimit(2)
+                    Text(model.selected.label)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.snappy) { model.toggleFavorite() }
+                } label: {
+                    Image(systemName: model.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(model.isFavorite ? Theme.warning : .secondary)
+                        .frame(width: 42, height: 42)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassCapsule(interactive: true)
+                .accessibilityLabel(model.isFavorite ? "取消收藏" : "收藏此地点")
+            }
+
+            if model.isSimulating {
+                sessionRow
+            }
+
+            HStack(spacing: 10) {
+                if model.isSimulating {
+                    Button { model.restore() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.uturn.backward")
+                            Text("恢复")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(height: 50)
+                        .padding(.horizontal, 16)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassCapsule(interactive: true)
+                    .disabled(model.isBusy || model.pairing.isBusy)
+                    .accessibilityLabel("恢复真实定位")
+                }
+
+                Button {
+                    searchFocused = false
+                    model.apply()
+                } label: {
+                    HStack(spacing: 8) {
+                        if model.isBusy {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: model.isSimulating ? "arrow.triangle.2.circlepath" : "location.fill")
+                        }
+                        Text(primaryTitle).font(.headline)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .glassCapsule(tint: Theme.accent, interactive: true)
+                .disabled(model.isBusy || model.pairing.isBusy)
+                .opacity(model.isBusy || model.pairing.isBusy ? 0.65 : 1)
+            }
+
+            if model.isSimulating && !model.monitor.canRunInBackground {
+                Button { openSystemSettings() } label: {
+                    Label("后台保持未开启：把定位权限改为“始终”", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(16)
+        .glassPanel(cornerRadius: 28)
+    }
+
+    private var sessionRow: some View {
+        HStack(spacing: 9) {
+            PulseDot(color: Theme.success)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("正在模拟定位")
+                    .font(.subheadline.weight(.semibold))
+                if let applied = model.appliedCoordinate {
+                    Text(applied.label)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Text("每 5 秒保持")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private var primaryTitle: String {
+        guard model.isSimulating else { return "传送到此处" }
+        return model.appliedCoordinate == model.selected ? "重新传送" : "传送到此处"
+    }
+
+    private func runSearch() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        searchFocused = false
+        if let coordinate = queryCoordinate(text) {
+            select(coordinate, name: nil, focus: true)
+            return
+        }
+        searchTask?.cancel()
+        isSearching = true
+        searchMessage = nil
+        results = []
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = text
+        request.region = MKCoordinateRegion(center: model.selected.mapCoordinate,
+                                            latitudinalMeters: 60_000,
+                                            longitudinalMeters: 60_000)
+        searchTask = Task { @MainActor in
+            do {
+                let response = try await MKLocalSearch(request: request).start()
+                guard !Task.isCancelled else { return }
+                results = Array(response.mapItems.prefix(8))
+                if results.isEmpty { searchMessage = "没有找到匹配地点，试试城市名或坐标。" }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                searchMessage = "搜索暂时不可用，请稍后重试。"
+            }
+            isSearching = false
+        }
+    }
+
+    private func queryCoordinate(_ text: String) -> Coordinate? {
+        let lower = text.lowercased()
+        for prefix in ["wgs:", "wgs84:", "gps:"] where lower.hasPrefix(prefix) {
+            guard let wgs = Coordinate.parse(String(text.dropFirst(prefix.count))) else { return nil }
+            return CoordinateTransform.wgs84ToGcj02(wgs)
+        }
+        return Coordinate.parse(text)
+    }
+
+    private func choose(_ item: MKMapItem) {
+        let coordinate = Coordinate(latitude: item.placemark.coordinate.latitude,
+                                    longitude: item.placemark.coordinate.longitude)
+        guard coordinate.isValid else { return }
+        let name = item.name
+        query = name ?? ""
+        select(coordinate, name: name, focus: true)
+    }
+
+    private func select(_ coordinate: Coordinate, name: String?, focus: Bool) {
+        guard coordinate.isValid else { return }
+        searchFocused = false
+        searchTask?.cancel()
+        isSearching = false
+        results = []
+        searchMessage = nil
+        model.select(coordinate, name: name)
+        if focus {
+            withAnimation(.smooth(duration: 0.45)) {
+                camera = .region(Self.region(around: coordinate))
+            }
+        }
+        if name == nil { reverseGeocode(coordinate) }
+    }
+
+    private func reverseGeocode(_ coordinate: Coordinate) {
+        geocodeTask?.cancel()
+        let target = coordinate
+        geocodeTask = Task { @MainActor in
+            let geocoder = CLGeocoder()
+            do {
+                let placemarks = try await geocoder.reverseGeocodeLocation(
+                    CLLocation(latitude: target.latitude, longitude: target.longitude))
+                guard !Task.isCancelled, model.selected == target,
+                      let placemark = placemarks.first else { return }
+                let parts = [placemark.name, placemark.locality, placemark.subLocality, placemark.administrativeArea]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                var seen = Set<String>()
+                let name = parts.filter { seen.insert($0).inserted }.prefix(2).joined(separator: " ")
+                if !name.isEmpty { model.select(target, name: name) }
+            } catch {
+                // Keep the coordinate label when reverse geocoding is unavailable.
+            }
+        }
+    }
+
+    private func locateMe() {
+        searchFocused = false
+        Task { @MainActor in
+            let coordinate = await LocationRequester().locate()
+            guard let coordinate else {
+                model.errorMessage = "无法读取当前位置。请在系统设置中允许 FakeLocation 使用定位。"
+                return
+            }
+            select(coordinate, name: nil, focus: true)
+        }
+    }
+
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private static func region(around coordinate: Coordinate,
+                               meters: CLLocationDistance = 2_200) -> MKCoordinateRegion {
+        MKCoordinateRegion(center: coordinate.mapCoordinate,
+                           latitudinalMeters: meters,
+                           longitudinalMeters: meters)
+    }
+}
+
+private struct SelectionPin: View {
+    let applied: Bool
+
+    private var color: Color { applied ? Theme.success : Theme.accent }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(color)
+                .frame(width: 36, height: 36)
+                .shadow(color: color.opacity(0.5), radius: 10, y: 5)
+            Circle()
+                .strokeBorder(.white.opacity(0.95), lineWidth: 2)
+                .frame(width: 36, height: 36)
+            Image(systemName: applied ? "checkmark" : "location.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .padding(6)
+    }
+}
+
+private struct AppliedPin: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(.white).frame(width: 30, height: 30)
+                .shadow(color: Theme.success.opacity(0.45), radius: 8, y: 4)
+            Circle().fill(Theme.success).frame(width: 21, height: 21)
+            Image(systemName: "location.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .padding(5)
+    }
+}

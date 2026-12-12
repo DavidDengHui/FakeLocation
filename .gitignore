@@ -1,0 +1,6 @@
+build/
+FakeLocation.xcodeproj/
+.DS_Store
+*.ipa
+GITHUB_TOKEN.txt
+*.token
