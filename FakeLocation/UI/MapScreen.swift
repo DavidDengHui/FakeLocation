@@ -55,7 +55,7 @@ struct MapScreen: View {
             Button("去 App Store 安装") { model.openLocalDevVPNStore() }
             Button("稍后", role: .cancel) {}
         } message: {
-            Text("“虚拟定位”通过 LocalDevVPN 建立本机 10.7.0.1 调试隧道，请先在 App Store 免费安装并允许其添加 VPN 配置，再回到这里点击“传送到此处”。若所在地区无法下载，可在 github.com/jkcoxson/LocalDevVPN 侧载安装。")
+            Text("无法唤起 LocalDevVPN。若尚未安装，请在 App Store 免费安装并允许其添加 VPN 配置；若已安装，请确认它能正常打开。在 LiveContainer 中运行本 App 时，启用与断开都会自动跳回。")
         }
         .onAppear {
             guard !didAppear else { return }
@@ -275,7 +275,6 @@ struct MapScreen: View {
 
     private var bannerSubtitle: String {
         guard model.pairing.hasPairing else { return "点按这里完成配对或导入配对文件" }
-        if !LoopbackVPNLink.isProviderInstalled { return "未安装 LocalDevVPN，点按前往 App Store" }
         return "点按自动唤起 LocalDevVPN 连接并跳回"
     }
 

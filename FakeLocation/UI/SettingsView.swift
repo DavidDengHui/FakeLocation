@@ -20,15 +20,12 @@ struct SettingsView: View {
                         }
                         .disabled(model.isBusy || pairing.isBusy)
                     }
-                    if LoopbackVPNLink.isProviderInstalled {
-                        Button { model.connectLoopbackVPN() } label: {
-                            Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
-                        }
-                        .disabled(model.isLinkingVPN || model.isBusy)
-                    } else {
-                        Button { model.openLocalDevVPNStore() } label: {
-                            Label("安装 LocalDevVPN（App Store）", systemImage: "arrow.down.circle")
-                        }
+                    Button { model.connectLoopbackVPN() } label: {
+                        Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
+                    }
+                    .disabled(model.isLinkingVPN || model.isBusy)
+                    Button { model.openLocalDevVPNStore() } label: {
+                        Label("安装 / 更新 LocalDevVPN（App Store）", systemImage: "arrow.down.circle")
                     }
                     backgroundRow
                 } header: {

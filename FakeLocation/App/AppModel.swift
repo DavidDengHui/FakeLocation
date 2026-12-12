@@ -137,10 +137,7 @@ final class AppModel: ObservableObject {
 
     func connectLoopbackVPN() {
         guard !isLinkingVPN, !isBusy else { return }
-        Task {
-            guard requireVPNProvider() else { return }
-            _ = await enableVPNAndWait()
-        }
+        Task { _ = await enableVPNAndWait() }
     }
 
     func openLocalDevVPNStore() {
@@ -159,12 +156,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func requireVPNProvider() -> Bool {
-        if LoopbackVPNLink.isProviderInstalled { return true }
-        showVPNInstallPrompt = true
-        return false
-    }
-
     private func enableVPNAndWait() async -> Bool {
         isLinkingVPN = true
         activityText = "正在启用调试组件…"
@@ -176,7 +167,7 @@ final class AppModel: ObservableObject {
         }
         guard await LoopbackVPNLink.enable() else {
             tunnelState = .offline
-            errorMessage = "无法打开 LocalDevVPN，请手动开启后重试。"
+            showVPNInstallPrompt = true
             return false
         }
         // LocalDevVPN starts the tunnel, then reopens fakelocation:// after
@@ -203,12 +194,10 @@ final class AppModel: ObservableObject {
             tunnelState = probe.reachable ? .online : .offline
         }
         if tunnelState == .online { return true }
-        guard requireVPNProvider() else { return false }
         return await enableVPNAndWait()
     }
 
     private func disconnectLocalDevVPN() {
-        guard LoopbackVPNLink.isProviderInstalled else { return }
         Task {
             lastProbeDetail = "正在断开 LocalDevVPN…"
             guard await LoopbackVPNLink.disable() else { return }

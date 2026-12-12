@@ -39,6 +39,7 @@ com.apple.dt.simulatelocation
    - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。没有回环 VPN 时无法连接开发者服务。
    - **自动启用/断开**：点“传送到此处”时若隧道不可达，App 会通过 `localdevvpn://enable?scheme=fakelocation` 自动唤起 LocalDevVPN 启动隧道，界面显示“正在启用调试组件…”，隧道就绪后自动继续传送；点“恢复”还原真实定位后，App 会通过 `localdevvpn://disable?scheme=fakelocation` 立即断开 LocalDevVPN。
    - 未安装 LocalDevVPN 时，首次启动与横幅点按都会提示并提供“去 App Store 安装”按钮。StosVPN 无此接口，需手动开启。
+   - **LiveContainer 兼容**：在 LiveContainer 内运行时不依赖 `canOpenURL` 判断安装（宿主白名单不含 guest 声明），改用实际唤起结果判断；回调通过宿主的 `livecontainer-launch` 深链把本 App 重新拉起并送达回调，启用/断开后自动跳回。
 3. **开发者模式**
    - 设置 → 隐私与安全性 → 开发者模式 → 打开并重启。
 4. **开发者镜像（首次使用可能需要）**
