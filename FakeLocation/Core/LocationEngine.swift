@@ -70,6 +70,20 @@ enum LocationEngine {
 
 
     private static func connect(pairingPath: String) throws {
+        var lastError: Error?
+        for host in NetworkStatus.candidateHosts {
+            do {
+                try connect(host: host, pairingPath: pairingPath)
+                return
+            } catch {
+                cleanup()
+                lastError = error
+            }
+        }
+        throw lastError ?? FakeLocationError.tunnelUnavailable
+    }
+
+    private static func connect(host: String, pairingPath: String) throws {
         idevice_set_global_timeout(10)
         var pairing: OpaquePointer?
         try call("pairing.read", as: .pairingInvalid) {
@@ -82,7 +96,7 @@ enum LocationEngine {
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = in_port_t(NetworkStatus.tunnelPort).bigEndian
-        guard NetworkStatus.tunnelIP.withCString({ inet_pton(AF_INET, $0, &address.sin_addr) }) == 1 else {
+        guard host.withCString({ inet_pton(AF_INET, $0, &address.sin_addr) }) == 1 else {
             throw FakeLocationError.tunnelUnavailable
         }
         try call("tunnel.create", as: .tunnelUnavailable) {

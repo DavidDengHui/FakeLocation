@@ -17,7 +17,7 @@
 
 ```
 FakeLocation
-  │  TCP 10.7.0.1:49152（由外部回环 VPN 暴露本机开发者服务）
+  │  TCP 127.0.0.1:49152（本机回环，优先）／10.7.0.1:49152（回环 VPN 隧道，回退）
   ▼
 RemotePairing（RPPairing，pair-verify / pair-setup）
   ▼
@@ -36,10 +36,11 @@ com.apple.dt.simulatelocation
 1. **一台安装 Xcode 的 Mac（用于构建）**
    - Xcode 26.4 或更新版本，需包含 iOS 26 SDK；推荐 Xcode 27。
    - 必须完成一次 Xcode 首次启动并同意许可；`xcode-select -p` 应指向 `Xcode.app/Contents/Developer`。
-2. **回环 VPN（必需）**
+2. **回环 VPN（Wi-Fi 回退路径，蜂窝下通常不需要）**
    - 设备上安装 LocalDevVPN（App Store 免费，[id6755608044](https://apps.apple.com/app/id6755608044)；无法下载时可从 [jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) 侧载），或使用 StosVPN 等同类工具，使 `10.7.0.1:49152` 可达。
-   - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。没有回环 VPN 时无法连接开发者服务。
-   - **自动启用/断开**：点“传送到此处”时若隧道不可达，App 会通过 `localdevvpn://enable?scheme=fakelocation` 自动唤起 LocalDevVPN 启动隧道，界面显示“正在启用调试组件…”，隧道就绪后自动继续传送；点“恢复”还原真实定位后，App 会通过 `localdevvpn://disable?scheme=fakelocation` 立即断开 LocalDevVPN。
+   - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。App **优先直连本机回环 `127.0.0.1:49152`**，隧道 `10.7.0.1:49152` 作为回退。
+   - **蜂窝网络**：LocalDevVPN 的 `/32` 隧道路由在蜂窝下会被系统路由覆盖（上游 [issue #31](https://github.com/jkcoxson/LocalDevVPN/issues/31)，Apple 限制），表现为 `10.7.0.1` 连接被拒绝；但开发者服务始终监听本机回环，直连 `127.0.0.1` 不受影响，因此**无 Wi-Fi 也能用**。
+   - **自动启用/断开**：点“传送到此处”时若回环与隧道都不可达，App 会通过 `localdevvpn://enable?scheme=fakelocation` 自动唤起 LocalDevVPN 启动隧道，界面显示“正在启用调试组件…”，就绪后自动继续传送；点“恢复”还原真实定位后，App 会通过 `localdevvpn://disable?scheme=fakelocation` 立即断开 LocalDevVPN。
    - 未安装 LocalDevVPN 时，首次启动与横幅点按都会提示并提供“去 App Store 安装”按钮。StosVPN 无此接口，需手动开启。
    - **LiveContainer 兼容**：在 LiveContainer 内运行时不依赖 `canOpenURL` 判断安装（宿主白名单不含 guest 声明），改用实际唤起结果判断；回调通过宿主的 `livecontainer-launch` 深链把本 App 重新拉起并送达回调，启用/断开后自动跳回。
 3. **开发者模式**
@@ -89,6 +90,7 @@ cd FakeLocation
 | 现象 | 处理 |
 | --- | --- |
 | 隧道不可达 | 点“传送到此处”会自动唤起 LocalDevVPN；也可点横幅或设置里的“一键连接 LocalDevVPN”。若仍失败，确认 LocalDevVPN 已连接、关闭其他占用 VPN 的工具后重新检测。 |
+| 蜂窝/无 Wi-Fi 下不可达 | 1.2.1 起优先直连本机回环 `127.0.0.1:49152`，不依赖隧道路由，蜂窝下可直接使用。LocalDevVPN 的隧道路由在蜂窝下有上游已知限制（issue #31），仅作为 Wi-Fi 回退。 |
 | 未安装 LocalDevVPN | 首次启动或点横幅时会提示“去 App Store 安装”（免费）。若所在地区无法下载，可从 [GitHub](https://github.com/jkcoxson/LocalDevVPN) 侧载（需要付费证书）。 |
 | 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |
 | 配对文件无效 | 必须是 RPPairing（XML/Binary plist）文件；普通 lockdown 配对记录不能导入。 |

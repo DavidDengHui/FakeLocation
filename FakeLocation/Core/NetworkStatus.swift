@@ -3,11 +3,16 @@ import Network
 
 enum NetworkStatus {
     static let tunnelIP = "10.7.0.1"
+    static let loopbackIP = "127.0.0.1"
     static let tunnelPort: UInt16 = 49152
+    // On cellular iOS overrides the tunnel's /32 peer route (LocalDevVPN issue
+    // #31), so the loopback listener is tried first and the tunnel is fallback.
+    static let candidateHosts = [loopbackIP, tunnelIP]
 
     struct ProbeResult: Sendable {
         let reachable: Bool
         let detail: String
+        let host: String?
     }
 
     static var hasWiFiAddress: Bool {
@@ -39,8 +44,21 @@ enum NetworkStatus {
     }
 
     static func probe(timeout: TimeInterval = 3) async -> ProbeResult {
+        var lastDetail = "tcp=timeout"
+        let perHost = max(0.8, timeout / Double(candidateHosts.count))
+        for host in candidateHosts {
+            let result = await probe(host: host, timeout: perHost)
+            if result.reachable {
+                return ProbeResult(reachable: true, detail: "\(result.detail) via \(host)", host: host)
+            }
+            lastDetail = "\(result.detail) via \(host)"
+        }
+        return ProbeResult(reachable: false, detail: lastDetail, host: nil)
+    }
+
+    private static func probe(host: String, timeout: TimeInterval) async -> ProbeResult {
         await withCheckedContinuation { continuation in
-            let connection = NWConnection(host: NWEndpoint.Host(tunnelIP),
+            let connection = NWConnection(host: NWEndpoint.Host(host),
                                           port: NWEndpoint.Port(rawValue: tunnelPort)!,
                                           using: .tcp)
             let queue = DispatchQueue(label: "com.ddh.fakelocation.probe")
@@ -50,7 +68,7 @@ enum NetworkStatus {
                 completed = true
                 connection.stateUpdateHandler = nil
                 connection.cancel()
-                continuation.resume(returning: ProbeResult(reachable: reachable, detail: detail))
+                continuation.resume(returning: ProbeResult(reachable: reachable, detail: detail, host: host))
             }
             connection.stateUpdateHandler = { state in
                 switch state {

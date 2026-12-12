@@ -31,7 +31,7 @@ struct SettingsView: View {
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("FakeLocation 不包含 VPN 扩展，依赖 LocalDevVPN 建立本机隧道：点“传送到此处”时自动启用，恢复真实定位后自动断开。本机隧道地址为 10.7.0.1:49152。")
+                    Text("FakeLocation 不包含 VPN 扩展。开发者服务监听在本机回环 127.0.0.1:49152，App 优先直连；Wi-Fi 下也可经 LocalDevVPN 隧道 10.7.0.1:49152 回退。蜂窝网络下隧道路由会被系统覆盖（LocalDevVPN 已知限制），直连回环不受影响。点“传送到此处”时若两者都不可达才自动启用 LocalDevVPN，恢复真实定位后自动断开。")
                 }
 
                 Section {

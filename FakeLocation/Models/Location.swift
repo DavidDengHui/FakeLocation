@@ -94,7 +94,7 @@ enum FakeLocationError: String, LocalizedError, Sendable {
         case .wifiRequired:
             return "本机配对需要连接 Wi-Fi。"
         case .tunnelUnavailable:
-            return "无法连接 10.7.0.1:49152。请先打开 StosVPN 或 LocalDevVPN，确认 VPN 已连接后再试。"
+            return "无法连接本机开发者服务（127.0.0.1 或 10.7.0.1:49152）。请确认开发者模式已开启、DDI 已挂载；Wi-Fi 下可先连接 LocalDevVPN 再试。"
         case .dvtConnectionFailed:
             return "无法连接设备的开发者服务。请确认 Developer Mode 已开启、配对文件有效，并保持回环 VPN 连接。"
         case .developerImageUnavailable:
