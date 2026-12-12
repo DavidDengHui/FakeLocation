@@ -21,8 +21,9 @@ enum LoopbackVPNLink {
     private static var callbackSchemeValue: String {
         guard isLiveContainer, let host = liveContainerHostScheme else { return callbackScheme }
         let payload = Data("\(callbackScheme)://vpn".utf8).base64EncodedString()
-        let bundleId = Bundle.main.bundleIdentifier ?? "com.ddh.FakeLocation"
-        return "\(host)://livecontainer-launch?bundle-name=\(bundleId)&open-url=\(payload)&lc-pad="
+        // LC matches bundle-name against the guest's .app folder name, not CFBundleIdentifier.
+        let bundleName = Bundle.main.bundleURL.lastPathComponent
+        return "\(host)://livecontainer-launch?bundle-name=\(bundleName)&open-url=\(payload)&lc-pad="
     }
 
     private static var liveContainerHostScheme: String? {
