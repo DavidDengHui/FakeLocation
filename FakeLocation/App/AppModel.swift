@@ -31,6 +31,11 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var lastProbeDetail = ""
     @Published private(set) var lastDiagnostic = ""
+    @Published private(set) var activeRoute: PlannedRoute?
+    @Published private(set) var isNavigating = false
+    @Published private(set) var isNavigationPaused = false
+    @Published private(set) var navigationTraveled: Double = 0
+    @Published private(set) var navigationSpeed: Double = 0
     @Published var errorMessage: String?
 
     let pairing = PairingService()
@@ -38,6 +43,7 @@ final class AppModel: ObservableObject {
 
     private var keepalive: Task<Void, Never>?
     private var joystickTask: Task<Void, Never>?
+    private var navigationTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
 
@@ -77,6 +83,15 @@ final class AppModel: ObservableObject {
     }
 
     var backgroundDescription: String { monitor.descriptionText }
+
+    var navigationRemaining: Double {
+        max(0, (activeRoute?.distance ?? 0) - navigationTraveled)
+    }
+
+    var navigationProgress: Double {
+        guard let route = activeRoute, route.distance > 0 else { return 0 }
+        return min(max(navigationTraveled / route.distance, 0), 1)
+    }
 
     func refresh() {
         pairing.refresh()
@@ -120,6 +135,7 @@ final class AppModel: ObservableObject {
             isBusy = true
             errorMessage = nil
             lastDiagnostic = ""
+            cancelNavigation()
             keepalive?.cancel()
             keepalive = nil
             defer { isBusy = false }
@@ -255,6 +271,7 @@ final class AppModel: ObservableObject {
         isBusy = true
         errorMessage = nil
         lastDiagnostic = ""
+        cancelNavigation()
         keepalive?.cancel()
         keepalive = nil
         defer {
@@ -279,6 +296,144 @@ final class AppModel: ObservableObject {
             await failSession()
             handle(error)
         }
+    }
+
+    func startNavigation(_ route: PlannedRoute) {
+        guard !isBusy, !pairing.isBusy, !route.points.isEmpty else { return }
+        Task { await beginNavigation(route) }
+    }
+
+    func toggleNavigationPause() {
+        guard isNavigating else { return }
+        isNavigationPaused.toggle()
+        if isNavigationPaused { navigationSpeed = 0 }
+    }
+
+    func stopNavigation() {
+        guard isNavigating else { return }
+        cancelNavigation()
+        startKeepalive()
+    }
+
+    private func beginNavigation(_ route: PlannedRoute) async {
+        cancelNavigation()
+        isBusy = true
+        errorMessage = nil
+        lastDiagnostic = ""
+        keepalive?.cancel()
+        keepalive = nil
+        joystickVector = .zero
+        defer {
+            isBusy = false
+            activityText = nil
+        }
+        do {
+            try ensurePairing()
+            guard await ensureTunnelReady() else { return }
+            activityText = "正在启动路线模拟…"
+            let start = route.points[0]
+            try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
+            appliedCoordinate = start
+            selected = start
+            activeRoute = route
+            navigationTraveled = 0
+            navigationSpeed = 0
+            isNavigationPaused = false
+            isNavigating = true
+            isSimulating = true
+            monitor.start()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            runNavigationLoop(route)
+        } catch {
+            lastDiagnostic = await LocationEngine.lastFailureDetails()
+            await failSession()
+            handle(error)
+        }
+    }
+
+    private func runNavigationLoop(_ route: PlannedRoute) {
+        navigationTask?.cancel()
+        navigationTask = Task { [weak self] in
+            // Cruise speed drifts around the mode's typical pace instead of
+            // being constant; an Ornstein-Uhlenbeck walk keeps it plausible.
+            var speed = route.mode.baseSpeed * 0.75
+            var failures = 0
+            var last = ContinuousClock.now
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard let self, !Task.isCancelled, self.isNavigating else { return }
+                let now = ContinuousClock.now
+                let elapsed = last.duration(to: now)
+                last = now
+                let seconds = Double(elapsed.components.seconds)
+                    + Double(elapsed.components.attoseconds) / 1e18
+                let dt = min(max(seconds, 0.05), 2.0)
+                guard !self.isNavigationPaused else {
+                    self.navigationSpeed = 0
+                    continue
+                }
+                let mu = route.mode.baseSpeed
+                speed += (mu - speed) * 0.6 * dt + mu * 0.09 * sqrt(dt) * Self.gaussian()
+                speed = min(max(speed, mu * 0.55), mu * 1.45)
+                self.navigationSpeed = speed
+                self.navigationTraveled += min(speed * dt, route.distance - self.navigationTraveled)
+                let coordinate = route.coordinate(at: self.navigationTraveled)
+                self.appliedCoordinate = coordinate
+                self.selected = coordinate
+                do {
+                    try await LocationEngine.perform(.set(coordinate),
+                                                    pairingPath: try PairingStore.fileURL().path)
+                    failures = 0
+                } catch {
+                    failures += 1
+                    if failures >= 3 {
+                        self.lastDiagnostic = await LocationEngine.lastFailureDetails()
+                        self.cancelNavigation()
+                        await self.failSession()
+                        self.errorMessage = "路线模拟中断：\(error.localizedDescription)\n请确认回环 VPN 仍在运行，然后重新开始。"
+                        return
+                    }
+                }
+                if self.navigationTraveled >= route.distance - 0.2 {
+                    self.completeNavigation()
+                    return
+                }
+            }
+        }
+    }
+
+    private func completeNavigation() {
+        navigationTask = nil
+        isNavigating = false
+        isNavigationPaused = false
+        navigationSpeed = 0
+        navigationTraveled = activeRoute?.distance ?? navigationTraveled
+        if let coordinate = appliedCoordinate {
+            remember(target: coordinate, name: selectedName)
+        }
+        activityText = "已到达终点"
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        startKeepalive()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if self?.activityText == "已到达终点" { self?.activityText = nil }
+        }
+    }
+
+    private func cancelNavigation() {
+        navigationTask?.cancel()
+        navigationTask = nil
+        isNavigating = false
+        isNavigationPaused = false
+        navigationSpeed = 0
+        navigationTraveled = 0
+        activeRoute = nil
+    }
+
+    private static nonisolated func gaussian() -> Double {
+        let u1 = Double.random(in: 0.0001...1)
+        let u2 = Double.random(in: 0...1)
+        return sqrt(-2 * log(u1)) * cos(2 * .pi * u2)
     }
 
     private func startKeepalive() {
@@ -307,6 +462,7 @@ final class AppModel: ObservableObject {
     }
 
     private func failSession() async {
+        cancelNavigation()
         keepalive?.cancel()
         keepalive = nil
         isSimulating = false
@@ -318,7 +474,7 @@ final class AppModel: ObservableObject {
 
     private func updateJoystickLoop() {
         let deflected = hypot(joystickVector.width, joystickVector.height) > 0.08
-        guard isSimulating, deflected else {
+        guard isSimulating, !isNavigating, deflected else {
             joystickTask?.cancel()
             joystickTask = nil
             if let applied = appliedCoordinate {

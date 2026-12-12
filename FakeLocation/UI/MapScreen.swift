@@ -15,6 +15,7 @@ struct MapScreen: View {
     @State private var geocodeTask: Task<Void, Never>?
     @State private var showCoordinateEntry = false
     @State private var showSavedPlaces = false
+    @State private var showRoutePlanning = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -36,6 +37,11 @@ struct MapScreen: View {
             SavedPlacesView(model: model) { place in
                 select(place.coordinate, name: place.name, focus: true)
             }
+        }
+        .sheet(isPresented: $showRoutePlanning) {
+            RoutePlanningView()
+                .environmentObject(model)
+                .presentationDragIndicator(.visible)
         }
         .alert("操作未完成", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -63,15 +69,52 @@ struct MapScreen: View {
             camera = .region(Self.region(around: model.selected))
         }
         .onChange(of: model.appliedCoordinate) { _, new in
-            guard let new,
-                  hypot(model.joystickVector.width, model.joystickVector.height) > 0.08 else { return }
+            guard let new else { return }
+            if model.isNavigating {
+                withAnimation(.linear(duration: 0.45)) {
+                    camera = .region(Self.region(around: new, meters: navigationFollowMeters))
+                }
+                return
+            }
+            guard hypot(model.joystickVector.width, model.joystickVector.height) > 0.08 else { return }
             camera = .region(Self.region(around: new))
+        }
+        .onChange(of: model.isNavigating) { _, navigating in
+            guard navigating, let coordinate = model.appliedCoordinate else { return }
+            withAnimation(.smooth(duration: 0.5)) {
+                camera = .region(Self.region(around: coordinate, meters: navigationFollowMeters))
+            }
+        }
+    }
+
+    private var navigationFollowMeters: CLLocationDistance {
+        switch model.activeRoute?.mode {
+        case .walking: return 600
+        case .cycling: return 1_200
+        case .driving: return 2_500
+        case nil: return 1_500
         }
     }
 
     private var map: some View {
         MapReader { proxy in
             Map(position: $camera) {
+                if let route = model.activeRoute {
+                    MapPolyline(coordinates: route.points.map(\.mapCoordinate))
+                        .stroke(Theme.accent.opacity(0.85), lineWidth: 5)
+                    if let origin = route.points.first {
+                        Annotation("起点", coordinate: origin.mapCoordinate) {
+                            RouteBadge(text: "起", color: Theme.success)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    if let finish = route.points.last {
+                        Annotation("终点", coordinate: finish.mapCoordinate) {
+                            RouteBadge(text: "终", color: Theme.danger)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
                 Annotation("", coordinate: model.selected.mapCoordinate) {
                     SelectionPin(applied: model.isSimulating && model.appliedCoordinate == model.selected)
                         .allowsHitTesting(false)
@@ -285,11 +328,15 @@ struct MapScreen: View {
 
     private var mapControls: some View {
         HStack(alignment: .bottom) {
-            if model.isSimulating {
+            if model.isSimulating && !model.isNavigating {
                 joystickPanel
             }
             Spacer()
             VStack(spacing: 10) {
+                MapCircleButton(icon: "arrow.triangle.turn.up.right.diamond.fill", label: "路线模拟") {
+                    searchFocused = false
+                    showRoutePlanning = true
+                }
                 MapCircleButton(icon: "location.fill", label: "回到我的位置") { locateMe() }
                 MapCircleButton(icon: "number", label: "输入坐标") {
                     searchFocused = false
@@ -340,12 +387,18 @@ struct MapScreen: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Theme.warning)
                     }
-                    Text(model.selectedName)
+                    Text(model.isNavigating ? "路线模拟" : model.selectedName)
                         .font(.title3.weight(.bold))
                         .lineLimit(2)
-                    Text(model.selected.label)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    if model.isNavigating, let route = model.activeRoute {
+                        Text("\(route.mode.title) · \(Self.distanceText(model.navigationRemaining)) 剩余")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(model.selected.label)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 0)
                 Button {
@@ -362,7 +415,9 @@ struct MapScreen: View {
                 .accessibilityLabel(model.isFavorite ? "取消收藏" : "收藏此地点")
             }
 
-            if model.isSimulating {
+            if model.isNavigating {
+                navigationStatus
+            } else if model.isSimulating {
                 sessionRow
             }
 
@@ -384,26 +439,41 @@ struct MapScreen: View {
                     .accessibilityLabel("恢复真实定位")
                 }
 
-                Button {
-                    searchFocused = false
-                    model.apply()
-                } label: {
-                    HStack(spacing: 8) {
-                        if model.isBusy {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: model.isSimulating ? "arrow.triangle.2.circlepath" : "location.fill")
+                if model.isNavigating {
+                    Button { model.stopNavigation() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "stop.fill")
+                            Text("停止路线").font(.headline)
                         }
-                        Text(primaryTitle).font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .glassCapsule(tint: Theme.danger, interactive: true)
+                    .accessibilityLabel("停止路线模拟")
+                } else {
+                    Button {
+                        searchFocused = false
+                        model.apply()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if model.isBusy {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: model.isSimulating ? "arrow.triangle.2.circlepath" : "location.fill")
+                            }
+                            Text(primaryTitle).font(.headline)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassCapsule(tint: Theme.accent, interactive: true)
+                    .disabled(model.isBusy || model.pairing.isBusy)
+                    .opacity(model.isBusy || model.pairing.isBusy ? 0.65 : 1)
                 }
-                .buttonStyle(.plain)
-                .glassCapsule(tint: Theme.accent, interactive: true)
-                .disabled(model.isBusy || model.pairing.isBusy)
-                .opacity(model.isBusy || model.pairing.isBusy ? 0.65 : 1)
             }
 
             if model.isSimulating && !model.monitor.canRunInBackground {
@@ -419,6 +489,38 @@ struct MapScreen: View {
         }
         .padding(16)
         .glassPanel(cornerRadius: 28)
+    }
+
+    private var navigationStatus: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                PulseDot(color: model.isNavigationPaused ? Theme.warning : Theme.success)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.isNavigationPaused ? "路线模拟已暂停" : "正在模拟路线")
+                        .font(.subheadline.weight(.semibold))
+                    if let route = model.activeRoute {
+                        Text("\(route.mode.title) · 已完成 \(Int(model.navigationProgress * 100))% · 预计还需 \(Self.durationText(model.navigationRemaining / route.mode.baseSpeed))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(String(format: "%.1f 公里/时", model.navigationSpeed * 3.6))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+            }
+            ProgressView(value: model.navigationProgress)
+                .tint(Theme.accent)
+            Button { model.toggleNavigationPause() } label: {
+                Label(model.isNavigationPaused ? "继续" : "暂停",
+                      systemImage: model.isNavigationPaused ? "play.fill" : "pause.fill")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glassCapsule(interactive: true)
+        }
     }
 
     private var sessionRow: some View {
@@ -556,6 +658,36 @@ struct MapScreen: View {
         MKCoordinateRegion(center: coordinate.mapCoordinate,
                            latitudinalMeters: meters,
                            longitudinalMeters: meters)
+    }
+
+    private static func distanceText(_ meters: Double) -> String {
+        meters >= 1000 ? String(format: "%.1f 公里", meters / 1000) : String(format: "%.0f 米", meters)
+    }
+
+    private static func durationText(_ seconds: TimeInterval) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        if minutes >= 60 {
+            return "\(minutes / 60) 小时 \(minutes % 60) 分钟"
+        }
+        return "\(minutes) 分钟"
+    }
+}
+
+private struct RouteBadge: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Circle().fill(color).frame(width: 26, height: 26)
+                .shadow(color: color.opacity(0.45), radius: 6, y: 3)
+            Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5)
+                .frame(width: 26, height: 26)
+            Text(text)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .padding(4)
     }
 }
 
