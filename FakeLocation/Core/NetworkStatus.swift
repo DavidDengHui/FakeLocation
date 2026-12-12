@@ -10,6 +10,21 @@ enum NetworkStatus {
     // route is overridden by iOS on cellular (LocalDevVPN issue #31).
     static let candidateHosts = [tunnelIP, loopbackIP]
 
+    private static let pathMonitor: NWPathMonitor = {
+        let monitor = NWPathMonitor()
+        monitor.start(queue: DispatchQueue(label: "com.ddh.fakelocation.path"))
+        return monitor
+    }()
+
+    // Cellular data on, no Wi-Fi: the system default route overrides the tunnel
+    // routes. With cellular data off (and no Wi-Fi) the tunnel routes apply.
+    static var isCellularOnlyWithData: Bool {
+        let path = pathMonitor.currentPath
+        return path.status == .satisfied
+            && path.usesInterfaceType(.cellular)
+            && !path.usesInterfaceType(.wifi)
+    }
+
     struct ProbeResult: Sendable {
         let reachable: Bool
         let detail: String

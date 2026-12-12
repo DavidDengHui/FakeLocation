@@ -280,29 +280,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func testConnection() {
-        guard !isBusy, !pairing.isBusy, !isSimulating else { return }
-        Task {
-            isBusy = true
-            errorMessage = nil
-            lastDiagnostic = ""
-            defer { isBusy = false }
-            do {
-                try ensurePairing()
-                let probe = await NetworkStatus.probe()
-                lastProbeDetail = probe.detail
-                tunnelState = probe.reachable ? .online : .offline
-                guard probe.reachable else { throw FakeLocationError.tunnelUnavailable }
-                try await LocationEngine.perform(nil, pairingPath: try PairingStore.fileURL().path)
-                lastDiagnostic = "隧道与开发者握手均成功"
-                announceCheck("完整连接测试成功", ok: true)
-            } catch {
-                lastDiagnostic = await LocationEngine.lastFailureDetails()
-                announceCheck("连接测试失败：\(lastDiagnostic)", ok: false)
-                handle(error)
-            }
-        }
-    }
 
     private func apply(target: Coordinate, name: String) async {
         guard target.isValid else {

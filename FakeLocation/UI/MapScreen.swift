@@ -318,11 +318,16 @@ struct MapScreen: View {
     private var bannerTitle: String {
         if let activity = model.activityText { return activity }
         if model.isLinkingVPN { return "正在连接 LocalDevVPN…" }
-        return model.pairing.hasPairing ? "回环 VPN 未连接" : "尚未完成设备配对"
+        guard model.pairing.hasPairing else { return "尚未完成设备配对" }
+        if NetworkStatus.isCellularOnlyWithData { return "蜂窝数据挡住隧道路由" }
+        return "回环 VPN 未连接"
     }
 
     private var bannerSubtitle: String {
         guard model.pairing.hasPairing else { return "点按这里完成配对或导入配对文件" }
+        if NetworkStatus.isCellularOnlyWithData {
+            return "关闭蜂窝数据（保持 LocalDevVPN 连接）后重试，传送成功后可再开回"
+        }
         return "点按自动唤起 LocalDevVPN 连接并跳回"
     }
 

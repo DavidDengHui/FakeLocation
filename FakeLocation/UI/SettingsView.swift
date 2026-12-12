@@ -23,11 +23,11 @@ struct SettingsView: View {
                         }
                     }
                     tunnelRow
-                    if !model.isSimulating {
-                        Button { model.testConnection() } label: {
-                            Label("测试完整连接", systemImage: "bolt.horizontal.circle")
-                        }
-                        .disabled(model.isBusy || pairing.isBusy)
+                    if NetworkStatus.isCellularOnlyWithData && model.tunnelState != .online {
+                        Label("蜂窝数据挡住了隧道路由：关闭蜂窝数据（保持 LocalDevVPN 连接）后重试，传送成功后可再开回蜂窝数据。",
+                              systemImage: "antenna.radiowaves.left.and.right.slash")
+                            .font(.caption)
+                            .foregroundStyle(Theme.warning)
                     }
                     Button { model.connectLoopbackVPN() } label: {
                         Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
