@@ -41,7 +41,7 @@ struct SettingsView: View {
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("配对只接受经回环 VPN 隧道的连接；蜂窝下隧道路由被系统覆盖，见“蜂窝数据模拟”。")
+                    Text("开发者服务配对只接受经回环 VPN 隧道（10.7.0.1:49152）的连接。")
                 }
 
                 Section {
@@ -54,12 +54,12 @@ struct SettingsView: View {
                         Button {
                             Task { _ = await CellularDataSwitch.install(turnOn: false) }
                         } label: {
-                            Label("添加关数据快捷指令", systemImage: "square.and.arrow.down")
+                            Label("添加关数据快捷指令", systemImage: "antenna.radiowaves.left.and.right.slash")
                         }
                         Button {
                             Task { _ = await CellularDataSwitch.install(turnOn: true) }
                         } label: {
-                            Label("添加开数据快捷指令", systemImage: "square.and.arrow.down")
+                            Label("添加开数据快捷指令", systemImage: "antenna.radiowaves.left.and.right")
                         }
                     }
                     if cellularMode == "auto" {

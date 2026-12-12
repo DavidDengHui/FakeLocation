@@ -252,7 +252,6 @@ final class AppModel: ObservableObject {
         let want: (NWPath) -> Bool = off
             ? { !$0.usesInterfaceType(.cellular) }
             : { $0.usesInterfaceType(.cellular) && $0.status == .satisfied }
-        if await NetworkStatus.waitForPath(timeout: 0.2, want) { return true }
         if await CellularDataSwitch.run(turnOn: !off),
            await NetworkStatus.waitForPath(timeout: 20, want) {
             cellularPrompt = nil
@@ -339,11 +338,11 @@ final class AppModel: ObservableObject {
     }
 
     private func ensureTunnelReady() async -> Bool {
-        if tunnelState != .online {
-            let probe = await NetworkStatus.probe()
-            lastProbeDetail = probe.detail
-            tunnelState = probe.reachable ? .online : .offline
-        }
+        // Never trust a cached .online: a stale green state skipped the VPN
+        // auto-enable and left teleports failing without any jump.
+        let probe = await NetworkStatus.probe()
+        lastProbeDetail = probe.detail
+        tunnelState = probe.reachable ? .online : .offline
         if tunnelState == .online { return true }
         return await enableVPNAndWait()
     }
@@ -371,6 +370,7 @@ final class AppModel: ObservableObject {
         // A TCP accept on loopback proved misleading; verify the full handshake.
         guard pairing.hasPairing, !isSimulating else {
             tunnelState = .online
+            lastProbeDetail = "模拟会话保持中，未重复验证"
             announceCheck(pairing.hasPairing
                           ? "开发者服务可达（模拟会话保持中）"
                           : "端口可达：\(result.detail)（未配对，未验证握手）", ok: true)

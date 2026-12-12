@@ -16,12 +16,12 @@ struct CellularSetupView: View {
                     Button {
                         Task { _ = await CellularDataSwitch.install(turnOn: false) }
                     } label: {
-                        Label("添加关数据快捷指令", systemImage: "square.and.arrow.down")
+                        Label("添加关数据快捷指令", systemImage: "antenna.radiowaves.left.and.right.slash")
                     }
                     Button {
                         Task { _ = await CellularDataSwitch.install(turnOn: true) }
                     } label: {
-                        Label("添加开数据快捷指令", systemImage: "square.and.arrow.down")
+                        Label("添加开数据快捷指令", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     Button("暂不安装，手动模式") {
                         UserDefaults.standard.set("manual", forKey: CellularDataSwitch.modeKey)

@@ -3,12 +3,11 @@ import Network
 
 enum NetworkStatus {
     static let tunnelIP = "10.7.0.1"
-    static let loopbackIP = "127.0.0.1"
     static let tunnelPort: UInt16 = 49152
-    // remotepairingd resets pair-verify from on-device sources (loopback or own
-    // interface addresses); only the VPN-swapped peer path is accepted. The peer
-    // route is overridden by iOS on cellular (LocalDevVPN issue #31).
-    static let candidateHosts = [tunnelIP, loopbackIP]
+    // remotepairingd resets pair-verify from on-device sources, and a loopback
+    // TCP accept is a false positive; only the VPN-swapped peer path works. The
+    // peer route is overridden by iOS on cellular (LocalDevVPN issue #31).
+    static let candidateHosts = [tunnelIP]
 
     private static let pathMonitor: NWPathMonitor = {
         let monitor = NWPathMonitor()
@@ -41,14 +40,24 @@ enum NetworkStatus {
         pathMonitor.currentPath.usesInterfaceType(.cellular)
     }
 
-    // Path observation only; never opens a socket.
-    static func waitForPath(timeout: TimeInterval, _ predicate: (NWPath) -> Bool) async -> Bool {
+    // Path observation only; never opens a socket. The predicate must hold
+    // continuously for `stable` seconds: VPN connect/disconnect emits transient
+    // interface-less paths that would otherwise fake a "data off" reading.
+    static func waitForPath(timeout: TimeInterval, stable: TimeInterval = 1.0,
+                            _ predicate: (NWPath) -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
+        var heldSince: Date?
         while Date() < deadline {
-            if predicate(pathMonitor.currentPath) { return true }
-            try? await Task.sleep(for: .milliseconds(300))
+            if predicate(pathMonitor.currentPath) {
+                let now = Date()
+                if heldSince == nil { heldSince = now }
+                if now.timeIntervalSince(heldSince ?? now) >= stable { return true }
+            } else {
+                heldSince = nil
+            }
+            try? await Task.sleep(for: .milliseconds(250))
         }
-        return predicate(pathMonitor.currentPath)
+        return false
     }
 
     struct ProbeResult: Sendable {
