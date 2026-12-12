@@ -41,7 +41,7 @@ struct SettingsView: View {
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("FakeLocation 不包含 VPN 扩展。开发者服务只接受经回环 VPN 隧道（10.7.0.1:49152）换源后发起的配对；本机回环/网卡直连会在 pair-verify 被复位，因此隧道是唯一通道。“检测”会完成完整握手并给出结果横幅与逐地址诊断。蜂窝下 iOS 会覆盖隧道路由（/32 与 /24 均实测无效，上游已知限制），故蜂窝暂不可用，请改用 Wi-Fi。全部不可达时才自动启用 LocalDevVPN，恢复真实定位后自动断开。")
+                    Text("配对只接受经回环 VPN 隧道的连接；蜂窝下隧道路由被系统覆盖，见“蜂窝数据模拟”。")
                 }
 
                 Section {
@@ -50,14 +50,16 @@ struct SettingsView: View {
                         Text("手动操作").tag("manual")
                     }
                     .pickerStyle(.menu)
-                    Button {
-                        Task { _ = await CellularDataSwitch.installShortcut() }
-                    } label: {
-                        Label("一键添加快捷指令", systemImage: "square.and.arrow.down")
-                    }
-                    if let url = CellularDataSwitch.bundledShortcutURL {
-                        ShareLink(item: url) {
-                            Label("分享安装（备用）", systemImage: "square.and.arrow.up")
+                    if cellularMode == "auto" {
+                        Button {
+                            Task { _ = await CellularDataSwitch.install(turnOn: false) }
+                        } label: {
+                            Label("添加关数据快捷指令", systemImage: "square.and.arrow.down")
+                        }
+                        Button {
+                            Task { _ = await CellularDataSwitch.install(turnOn: true) }
+                        } label: {
+                            Label("添加开数据快捷指令", systemImage: "square.and.arrow.down")
                         }
                     }
                     if cellularMode == "auto" {

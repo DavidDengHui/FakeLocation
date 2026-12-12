@@ -25,8 +25,16 @@ enum NetworkStatus {
             && !path.usesInterfaceType(.wifi)
     }
 
+    // The default path never lists the tunnel (its routes are non-default), so
+    // a monitor scoped to .other is required to see utun come and go.
+    private static let tunnelMonitor: NWPathMonitor = {
+        let monitor = NWPathMonitor(requiredInterfaceType: .other)
+        monitor.start(queue: DispatchQueue(label: "com.ddh.fakelocation.tunnelpath"))
+        return monitor
+    }()
+
     static var hasTunnelInterface: Bool {
-        pathMonitor.currentPath.usesInterfaceType(.other)
+        tunnelMonitor.currentPath.status == .satisfied
     }
 
     static var cellularDataOn: Bool {

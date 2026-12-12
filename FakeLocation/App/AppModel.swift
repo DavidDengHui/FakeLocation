@@ -258,9 +258,15 @@ final class AppModel: ObservableObject {
             cellularPrompt = nil
             return true
         }
-        cellularPrompt = off
-            ? "请手动关闭蜂窝数据，关闭后自动下发"
-            : "请开回蜂窝数据，检测到后自动继续"
+        if CellularDataSwitch.automationEnabled {
+            cellularPrompt = off
+                ? "快捷指令未生效：请在设置添加指令；本轮请手动关闭蜂窝数据"
+                : "快捷指令未生效：请手动开回蜂窝数据"
+        } else {
+            cellularPrompt = off
+                ? "请手动关闭蜂窝数据，关闭后自动下发"
+                : "请开回蜂窝数据，检测到后自动继续"
+        }
         let ok = await NetworkStatus.waitForPath(timeout: 90, want)
         cellularPrompt = nil
         if !ok {
@@ -283,7 +289,11 @@ final class AppModel: ObservableObject {
             showVPNInstallPrompt = true
             return false
         }
-        return await NetworkStatus.waitForPath(timeout: 30) { $0.usesInterfaceType(.other) }
+        let ready = await NetworkStatus.waitForPath(timeout: 30) { _ in NetworkStatus.hasTunnelInterface }
+        if !ready {
+            errorMessage = "未检测到调试组件：请确认 LocalDevVPN 已连接后重试。"
+        }
+        return ready
     }
 
     // Manual mode is one-shot: after a successful transmit the user may re-enable
