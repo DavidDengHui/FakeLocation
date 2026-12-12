@@ -163,11 +163,21 @@ final class AppModel: ObservableObject {
             do {
                 try ensurePairing()
                 if cellularFlow && cellularManual {
-                    guard await ensureVPNInterface() else {
-                        throw FakeLocationError.tunnelUnavailable
+                    // LocalDevVPN only starts with a live network: data on first,
+                    // then VPN, then data off for the clear, then on, then VPN off.
+                    guard await switchCellularData(off: false) else {
+                        throw FakeLocationError.clearSimulationFailed
                     }
-                }
-                if cellularFlow {
+                    let pre = await NetworkStatus.probe(timeout: 2)
+                    if !pre.reachable {
+                        guard await ensureVPNInterface(force: true) else {
+                            throw FakeLocationError.tunnelUnavailable
+                        }
+                    }
+                    guard await switchCellularData(off: true) else {
+                        throw FakeLocationError.clearSimulationFailed
+                    }
+                } else if cellularFlow {
                     guard await switchCellularData(off: true) else {
                         throw FakeLocationError.clearSimulationFailed
                     }
@@ -184,7 +194,7 @@ final class AppModel: ObservableObject {
                 cellularFlow = false
                 cellularPrompt = nil
                 if wasManualCellular {
-                    finishManualCellularSession()
+                    finishManualCellularSession(disableAfterDataOn: true)
                 } else {
                     disconnectLocalDevVPN()
                 }
@@ -315,14 +325,17 @@ final class AppModel: ObservableObject {
     // Manual mode is one-shot: after a successful transmit the user may re-enable
     // data at will and the VPN is torn down immediately; locationd keeps the fix
     // for a while, hence the expiry warning in the UI.
-    private func finishManualCellularSession() {
+    private func finishManualCellularSession(disableAfterDataOn: Bool = false) {
         cellularPromptOff = false
         cellularPrompt = "可以开启蜂窝数据了"
         Task { [weak self] in
-            _ = await NetworkStatus.waitForPath(timeout: 120) { $0.usesInterfaceType(.cellular) }
+            let on = await NetworkStatus.waitForPath(timeout: 120) {
+                $0.usesInterfaceType(.cellular) && $0.status == .satisfied
+            }
             if self?.cellularPrompt == "可以开启蜂窝数据了" { self?.cellularPrompt = nil }
+            if on && disableAfterDataOn { self?.disconnectLocalDevVPN() }
         }
-        disconnectLocalDevVPN()
+        if !disableAfterDataOn { disconnectLocalDevVPN() }
     }
 
     // Manual route: data stays off; the route keeps advancing in memory and this
