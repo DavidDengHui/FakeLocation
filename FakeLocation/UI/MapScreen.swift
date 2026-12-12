@@ -156,6 +156,9 @@ struct MapScreen: View {
             if model.cellularFlow {
                 cellularAdviceBanner
             }
+            if model.cellularFlow && model.cellularManual {
+                manualCellularBanner
+            }
             if let prompt = model.cellularPrompt {
                 cellularPromptCard(prompt)
             }
@@ -294,6 +297,29 @@ struct MapScreen: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .glassPanel(cornerRadius: 16, tint: Theme.warning.opacity(0.14))
+    }
+
+    @ViewBuilder
+    private var manualCellularBanner: some View {
+        if model.isNavigating {
+            if NetworkStatus.cellularDataOn {
+                bannerLine("数据已开：下发失效，线路继续移动，关数据后自动恢复", color: Theme.danger)
+            } else {
+                bannerLine("数据已关：可随时开启，开启后下发失效、关回自动恢复", color: Theme.warning)
+            }
+        } else if model.isSimulating {
+            bannerLine("位置可能在 1–3 分钟内失效，失效后请恢复或重新传送", color: Theme.danger)
+        }
+    }
+
+    private func bannerLine(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassPanel(cornerRadius: 16, tint: color.opacity(0.14))
     }
 
     private func cellularPromptCard(_ text: String) -> some View {

@@ -45,45 +45,47 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker("数据开关方式", selection: $cellularMode) {
-                        Text("快捷指令自动").tag("auto")
-                        Text("手动开关").tag("manual")
+                    Picker("开关方式", selection: $cellularMode) {
+                        Text("自动运行").tag("auto")
+                        Text("手动操作").tag("manual")
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     Button {
                         Task { _ = await CellularDataSwitch.installShortcut() }
                     } label: {
-                        Label("一键添加快捷指令（\(CellularDataSwitch.shortcutName)）", systemImage: "square.and.arrow.down")
+                        Label("一键添加快捷指令", systemImage: "square.and.arrow.down")
                     }
                     if let url = CellularDataSwitch.bundledShortcutURL {
                         ShareLink(item: url) {
-                            Label("通过分享安装（备用）", systemImage: "square.and.arrow.up")
+                            Label("分享安装（备用）", systemImage: "square.and.arrow.up")
                         }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("定位轮询间隔")
-                            Spacer()
-                            Text("\(Int(model.cellularCycleSeconds)) 秒")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                    if cellularMode == "auto" {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("定位轮询间隔")
+                                Spacer()
+                                Text("\(Int(model.cellularCycleSeconds)) 秒")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Slider(value: $model.cellularCycleSeconds, in: 10...120, step: 5)
                         }
-                        Slider(value: $model.cellularCycleSeconds, in: 10...120, step: 5)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("线路发送间隔")
-                            Spacer()
-                            Text("\(Int(model.routeTransmitSeconds)) 秒")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("线路发送间隔")
+                                Spacer()
+                                Text("\(Int(model.routeTransmitSeconds)) 秒")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Slider(value: $model.routeTransmitSeconds, in: 5...60, step: 5)
                         }
-                        Slider(value: $model.routeTransmitSeconds, in: 5...60, step: 5)
                     }
                 } header: {
                     Text("蜂窝数据模拟")
                 } footer: {
-                    Text("iOS 未开放开关蜂窝数据的 API。默认自动模式调用内置并已签名的快捷指令 \(CellularDataSwitch.shortcutName)（一个指令按输入 off/on 开关数据），调用后自动跳回；未安装时点上面按钮一键添加。手动模式则由 App 提示你在控制中心开关，并检测状态变化后自动继续。轮询间隔为定点模拟的重发周期；线路发送间隔为路线模拟的位置下发周期。Wi-Fi 下不需要快捷指令。")
+                    Text("自动运行用内置签名快捷指令开关数据；手动操作提示手动开关、一次性下发。")
                 }
 
                 Section {
