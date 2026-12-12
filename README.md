@@ -6,6 +6,7 @@
 - Bundle ID：`com.ddh.FakeLocation`
 - 最低系统：iOS 18.0（Liquid Glass 外观在 iOS 26+ 生效，旧系统自动使用毛玻璃回退）
 - 不包含授权、订阅、免费次数、账号、广告或统计
+- 模拟中地图左下提供摇杆，可实时微调位置；微调速度用滑杆调节（0.05–100 米/秒，默认 0.2 米/秒），松手即停
 - 不包含 Network Extension；依赖外部本机回环 VPN（StosVPN / LocalDevVPN 等）
 - 定位协议基于 MIT 许可的 [Aurora Location](https://github.com/auroralabs/aurora-location) 与 `idevice`，见 `THIRD_PARTY_NOTICES.md`
 
@@ -76,7 +77,8 @@ cd FakeLocation
    - **iOS 26**：在电脑上用 RemotePairing 工具（如 `idevice_pair`）生成 RPPairing 文件，传到设备后点“导入 RPPairing 文件…”。本机配对在 iOS 26 不可用。
 5. 回到地图：搜索地点、点按地图或输入坐标，点“传送到此处”。隧道未连接时会自动启用 LocalDevVPN（显示“正在启用调试组件…”），随后自动传送。
 6. 首次传送时允许定位权限；建议选择“始终”，否则切换到其他 App 后模拟可能中断。
-7. 需要还原时点“恢复”，定位恢复后会立即断开 LocalDevVPN。
+7. 模拟中可推动左下摇杆实时微调位置，滑杆调节微调速度（默认极慢 0.2 米/秒），松手回中即停止。
+8. 需要还原时点“恢复”，定位恢复后会立即断开 LocalDevVPN。
 
 ## 常见问题
 

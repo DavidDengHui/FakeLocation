@@ -22,6 +22,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var isLinkingVPN = false
     @Published private(set) var activityText: String?
     @Published var showVPNInstallPrompt = false
+    @Published var joystickVector: CGSize = .zero {
+        didSet { updateJoystickLoop() }
+    }
+    @Published var joystickSpeed: Double = UserDefaults.standard.double(forKey: "fakeLocation.joystickSpeed") > 0
+        ? UserDefaults.standard.double(forKey: "fakeLocation.joystickSpeed") : 0.2 {
+        didSet { UserDefaults.standard.set(joystickSpeed, forKey: "fakeLocation.joystickSpeed") }
+    }
     @Published private(set) var lastProbeDetail = ""
     @Published private(set) var lastDiagnostic = ""
     @Published var errorMessage: String?
@@ -30,6 +37,7 @@ final class AppModel: ObservableObject {
     let monitor = BackgroundKeeper()
 
     private var keepalive: Task<Void, Never>?
+    private var joystickTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
 
@@ -121,6 +129,7 @@ final class AppModel: ObservableObject {
                 isSimulating = false
                 appliedCoordinate = nil
                 monitor.stop()
+                updateJoystickLoop()
                 disconnectLocalDevVPN()
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
@@ -261,6 +270,7 @@ final class AppModel: ObservableObject {
             appliedCoordinate = target
             isSimulating = true
             monitor.start()
+            updateJoystickLoop()
             remember(target: target, name: name)
             startKeepalive()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -302,7 +312,55 @@ final class AppModel: ObservableObject {
         isSimulating = false
         appliedCoordinate = nil
         monitor.stop()
+        updateJoystickLoop()
         await LocationEngine.disconnect()
+    }
+
+    private func updateJoystickLoop() {
+        let deflected = hypot(joystickVector.width, joystickVector.height) > 0.08
+        guard isSimulating, deflected else {
+            joystickTask?.cancel()
+            joystickTask = nil
+            if let applied = appliedCoordinate {
+                remember(target: applied, name: selectedName)
+            }
+            return
+        }
+        guard joystickTask == nil else { return }
+        joystickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self else { return }
+                let vector = self.joystickVector
+                let magnitude = hypot(vector.width, vector.height)
+                guard self.isSimulating, magnitude > 0.08 else {
+                    self.joystickTask = nil
+                    return
+                }
+                guard !self.isBusy else { continue }
+                let step = self.joystickSpeed * 0.4 * min(magnitude, 1)
+                await self.nudge(east: vector.width / magnitude * step,
+                                 north: -vector.height / magnitude * step)
+            }
+        }
+    }
+
+    private func nudge(east: Double, north: Double) async {
+        guard let current = appliedCoordinate else { return }
+        let next = Coordinate(
+            latitude: current.latitude + north / 111_320,
+            longitude: current.longitude + east / (111_320 * cos(current.latitude * .pi / 180))
+        )
+        guard next.isValid else { return }
+        appliedCoordinate = next
+        selected = next
+        do {
+            try await LocationEngine.perform(.set(next), pairingPath: try PairingStore.fileURL().path)
+        } catch {
+            lastDiagnostic = await LocationEngine.lastFailureDetails()
+            await failSession()
+            errorMessage = "位置微调中断：\(error.localizedDescription)"
+        }
     }
 
     private func ensurePairing() throws {

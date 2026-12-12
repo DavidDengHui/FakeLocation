@@ -62,6 +62,11 @@ struct MapScreen: View {
             didAppear = true
             camera = .region(Self.region(around: model.selected))
         }
+        .onChange(of: model.appliedCoordinate) { _, new in
+            guard let new,
+                  hypot(model.joystickVector.width, model.joystickVector.height) > 0.08 else { return }
+            camera = .region(Self.region(around: new))
+        }
     }
 
     private var map: some View {
@@ -279,7 +284,10 @@ struct MapScreen: View {
     }
 
     private var mapControls: some View {
-        HStack {
+        HStack(alignment: .bottom) {
+            if model.isSimulating {
+                joystickPanel
+            }
             Spacer()
             VStack(spacing: 10) {
                 MapCircleButton(icon: "location.fill", label: "回到我的位置") { locateMe() }
@@ -293,6 +301,34 @@ struct MapScreen: View {
                 }
             }
         }
+    }
+
+    private var joystickPanel: some View {
+        VStack(spacing: 8) {
+            Text(speedText)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+            Slider(value: speedBinding, in: 0...1)
+                .frame(width: 116)
+                .tint(Theme.accent)
+            JoystickPad(vector: $model.joystickVector)
+        }
+        .padding(10)
+        .glassPanel(cornerRadius: 26)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var speedText: String {
+        model.joystickSpeed < 1
+            ? String(format: "%.2f 米/秒", model.joystickSpeed)
+            : String(format: "%.1f 米/秒", model.joystickSpeed)
+    }
+
+    private var speedBinding: Binding<Double> {
+        Binding(
+            get: { log(model.joystickSpeed / 0.05) / log(2000) },
+            set: { model.joystickSpeed = 0.05 * pow(2000, min(max($0, 0), 1)) }
+        )
     }
 
     private var bottomCard: some View {
