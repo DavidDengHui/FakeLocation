@@ -159,7 +159,10 @@ final class AppModel: ObservableObject {
             cancelNavigation()
             keepalive?.cancel()
             keepalive = nil
-            defer { isBusy = false }
+            defer {
+                isBusy = false
+                activityText = nil
+            }
             do {
                 try ensurePairing()
                 if cellularFlow && cellularManual {
