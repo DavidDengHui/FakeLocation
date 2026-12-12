@@ -8,7 +8,7 @@
 - 不包含授权、订阅、免费次数、账号、广告或统计
 - 模拟中地图左下提供摇杆，可实时微调位置；微调速度用滑杆调节（0.05–100 米/秒，默认 0.2 米/秒），松手即停
 - 路线模拟：选择起点、终点与最多 5 个途经点，支持步行 / 骑行 / 驾车规划真实路径，按合理速度沿路径实时移动，速度带随机漂移（不会机械恒定）
-- 不包含 Network Extension；依赖外部本机回环 VPN（StosVPN / LocalDevVPN 等）
+- 不包含 Network Extension；依赖外部本机回环 VPN（LocalDevVPN；StosVPN 已下架）
 - 定位协议基于 MIT 许可的 [Aurora Location](https://github.com/auroralabs/aurora-location) 与 `idevice`，见 `THIRD_PARTY_NOTICES.md`
 
 > 仅用于你自己的设备上的开发与测试。请遵守当地法律和目标服务的使用条款。本项目与 Mirage 无关联，未使用其二进制、代码或授权逻辑。
@@ -17,7 +17,7 @@
 
 ```
 FakeLocation
-  │  TCP 本机接口地址（en0 / pdp_ip0，优先）／10.7.0.1:49152（回环 VPN 隧道，回退）／127.0.0.1:49152（回环，回退）
+  │  TCP 10.7.0.1:49152（回环 VPN 隧道，唯一可用通道）／127.0.0.1:49152（回环，仅回退）
   ▼
 RemotePairing（RPPairing，pair-verify / pair-setup）
   ▼
@@ -36,12 +36,11 @@ com.apple.dt.simulatelocation
 1. **一台安装 Xcode 的 Mac（用于构建）**
    - Xcode 26.4 或更新版本，需包含 iOS 26 SDK；推荐 Xcode 27。
    - 必须完成一次 Xcode 首次启动并同意许可；`xcode-select -p` 应指向 `Xcode.app/Contents/Developer`。
-2. **回环 VPN（Wi-Fi 回退路径，蜂窝下通常不需要）**
+2. **回环 VPN（必需，唯一可用通道；蜂窝下受系统路由限制）**
    - 设备上安装 LocalDevVPN（App Store 免费，[id6755608044](https://apps.apple.com/app/id6755608044)；无法下载时可从 [jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) 侧载）使 `10.7.0.1:49152` 可达（StosVPN 已下架，见下）。
-   - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。App **优先直连本机接口地址**（Wi-Fi 的 `en0`、蜂窝的 `pdp_ip0`），隧道 `10.7.0.1:49152` 与回环 `127.0.0.1:49152` 仅作回退。
-   - **蜂窝网络**：LocalDevVPN 的 `/32` 隧道路由在蜂窝下会被系统路由覆盖（上游 [issue #31](https://github.com/jkcoxson/LocalDevVPN/issues/31)，Apple 限制），表现为 `10.7.0.1` 连接被拒绝；借用 LocalDevVPN 的第三方 App 在蜂窝下同样受限。1.2.2 起改走本机接口地址，不依赖隧道路由，因此**无 Wi-Fi 也能用**。
-   - **回环端口开放 ≠ 可用**：`127.0.0.1:49152` 的 TCP 握手成功只代表配对端口开放，CDTunnel 的动态监听并不在回环上应答。1.2.2 起“检测”会完成一次完整开发者握手再判定可达，失败时给出具体阶段；1.2.3 起检测结果有横幅与震动反馈。
-   - **蜂窝修复（无需换 App）**：LocalDevVPN 设置支持自定义两个隧道地址及掩码。把设备（peer）地址写成 `10.7.0.1/24`（掩码 255.255.255.0）、iface 保持 `10.7.0.2/24`，重连 VPN：`includedRoutes` 随之变为 `10.7.0.0/24` 整段路由，蜂窝下不被系统覆盖（StosVPN 同款配置，社区实测移动数据可用）。默认 `/32` 单地址路由才会被覆盖。
+   - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。**回环 VPN 隧道 `10.7.0.1:49152` 是唯一可用通道**：开发者服务（remotepairingd）会对来自本机回环/网卡地址的 pair-verify 直接复位连接（实测 `连接被复位, stage pairing-verify`），只接受经隧道换源后发起的配对。
+   - **蜂窝网络**：iOS 会覆盖隧道路由（上游 [issue #31](https://github.com/jkcoxson/LocalDevVPN/issues/31)，Apple 限制）；实测 `/32` 与 `/24` 掩码均无效，故**蜂窝下暂不可用，请改用 Wi-Fi**。剩余解法只有 VPN 侧 `enforceRoutes`（需上游 LocalDevVPN 支持）或付费证书内置 Network Extension。
+   - **回环端口开放 ≠ 可用**：`127.0.0.1:49152` 的 TCP 握手成功只代表配对端口开放。1.2.2 起“检测”完成完整开发者握手再判定可达；1.2.3 起有横幅与震动反馈；1.2.5 起诊断按地址逐条列出失败阶段，且除模拟中之外检测必做完整握手。
    - **StosVPN 已下架**：[SideStore/StosVPN](https://github.com/SideStore/StosVPN) 曾上架 App Store，2025-11 起下架（[SideStore issue #1093](https://github.com/SideStore/SideStore/issues/1093)），官方替代即 LocalDevVPN；侧载其 IPA 需要付费证书（NetworkExtension entitlement），免费签名不可用。
    - **自动启用/断开**：点“传送到此处”时若回环与隧道都不可达，App 会通过 `localdevvpn://enable?scheme=fakelocation` 自动唤起 LocalDevVPN 启动隧道，界面显示“正在启用调试组件…”，就绪后自动继续传送；点“恢复”还原真实定位后，App 会通过 `localdevvpn://disable?scheme=fakelocation` 立即断开 LocalDevVPN。
    - 未安装 LocalDevVPN 时，首次启动与横幅点按都会提示并提供“去 App Store 安装”按钮。StosVPN 无此接口，需手动开启。
@@ -93,8 +92,8 @@ cd FakeLocation
 | 现象 | 处理 |
 | --- | --- |
 | 隧道不可达 | 点“传送到此处”会自动唤起 LocalDevVPN；也可点横幅或设置里的“一键连接 LocalDevVPN”。若仍失败，确认 LocalDevVPN 已连接、关闭其他占用 VPN 的工具后重新检测。 |
-| 蜂窝/无 Wi-Fi 下不可达 | 先在 LocalDevVPN 设置中把设备地址掩码改为 `/24`（`10.7.0.1/24`）并重连 VPN；或依赖 1.2.2 起的本机接口地址直连（蜂窝为 `pdp_ip0`，无需 VPN）。LocalDevVPN 默认 `/32` 路由在蜂窝下有上游已知限制（issue #31）。 |
-| 检测显示可达但传送失败 | 1.2.1 及以前的检测只探测 TCP 端口，回环端口开放会造成误报。1.2.2 起检测完成完整握手；若仍失败，弹窗与设置页“诊断”会给出失败阶段（pairing-tcp / pairing-verify / tunnel-tcp / tls-psk / rsd 等）。 |
+| 蜂窝/无 Wi-Fi 下不可达 | iOS 覆盖隧道路由（issue #31），`/32` 与 `/24` 均实测无效；开发者服务又拒绝本机直连配对（pair-verify 被复位）。当前请改用 Wi-Fi；后续解法为上游 `enforceRoutes` 或付费证书内置 NE。 |
+| 检测显示可达但传送失败 | 1.2.1 及以前的检测只探测 TCP 端口，回环端口开放会造成误报；1.2.4 及以前在忙碌时也会跳过握手。1.2.5 起除模拟中之外检测必做完整握手；失败时弹窗与设置页“诊断”按地址给出失败阶段（pairing-tcp / pairing-verify / tunnel-tcp / tls-psk / rsd 等）。 |
 | 未安装 LocalDevVPN | 首次启动或点横幅时会提示“去 App Store 安装”（免费）。若所在地区无法下载，可从 [GitHub](https://github.com/jkcoxson/LocalDevVPN) 侧载（需要付费证书）。 |
 | 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |
 | 配对文件无效 | 必须是 RPPairing（XML/Binary plist）文件；普通 lockdown 配对记录不能导入。 |

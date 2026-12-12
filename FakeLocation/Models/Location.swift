@@ -94,7 +94,7 @@ enum FakeLocationError: String, LocalizedError, Sendable {
         case .wifiRequired:
             return "本机配对需要连接 Wi-Fi。"
         case .tunnelUnavailable:
-            return "无法连接本机开发者服务（本机接口 / 10.7.0.1 / 127.0.0.1:49152）。请确认开发者模式已开启、DDI 已挂载后重试；失败阶段见下方诊断信息。"
+            return "无法连接本机开发者服务。配对只接受经回环 VPN 隧道（10.7.0.1:49152）发起；蜂窝下隧道路由被系统覆盖时请改用 Wi-Fi。逐地址失败阶段见下方诊断信息。"
         case .dvtConnectionFailed:
             return "无法连接设备的开发者服务。请确认 Developer Mode 已开启、配对文件有效，并保持回环 VPN 连接。"
         case .developerImageUnavailable:

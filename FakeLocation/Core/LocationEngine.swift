@@ -80,15 +80,18 @@ enum LocationEngine {
 
     private static func connect(pairingPath: String) throws {
         var lastError: Error?
+        var attempts: [String] = []
         for host in NetworkStatus.candidateHosts {
             do {
                 try connect(host: host, pairingPath: pairingPath)
                 return
             } catch {
                 cleanup()
+                attempts.append("\(host): \(failureDetails)")
                 lastError = error
             }
         }
+        failureDetails = attempts.joined(separator: " | ")
         throw lastError ?? FakeLocationError.tunnelUnavailable
     }
 

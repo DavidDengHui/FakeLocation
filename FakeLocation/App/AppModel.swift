@@ -246,9 +246,11 @@ final class AppModel: ObservableObject {
             return
         }
         // A TCP accept on loopback proved misleading; verify the full handshake.
-        guard pairing.hasPairing, !isSimulating, !isBusy else {
+        guard pairing.hasPairing, !isSimulating else {
             tunnelState = .online
-            announceCheck(isSimulating ? "开发者服务可达（模拟会话保持中）" : "端口可达：\(result.detail)", ok: true)
+            announceCheck(pairing.hasPairing
+                          ? "开发者服务可达（模拟会话保持中）"
+                          : "端口可达：\(result.detail)（未配对，未验证握手）", ok: true)
             return
         }
         do {
