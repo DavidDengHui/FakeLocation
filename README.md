@@ -7,7 +7,8 @@
 - 最低系统：iOS 18.0（Liquid Glass 外观在 iOS 26+ 生效，旧系统自动使用毛玻璃回退）
 - 不包含授权、订阅、免费次数、账号、广告或统计
 - 模拟中地图左下提供摇杆，可实时微调位置；微调速度用滑杆调节（0.05–100 米/秒，默认 0.2 米/秒），松手即停
-- 路线模拟：选择起点、终点与最多 5 个途经点，支持步行 / 骑行 / 驾车规划真实路径，按合理速度沿路径实时移动，速度带随机漂移（不会机械恒定）
+- 路线模拟：选择起点、终点与最多 5 个途经点，支持步行 / 骑行 / 驾车规划真实路径，按合理速度沿路径实时移动，速度带随机漂移（不会机械恒定）；基准速度用滑杆实时调节（规划页与模拟面板），可暂停/继续
+- 启动与后台不做任何网络请求：连接检测只发生在手动点“检测”或传送/路线开始之后；检测不振动
 - 不包含 Network Extension；依赖外部本机回环 VPN（LocalDevVPN；StosVPN 已下架）
 - 定位协议基于 MIT 许可的 [Aurora Location](https://github.com/auroralabs/aurora-location) 与 `idevice`，见 `THIRD_PARTY_NOTICES.md`
 
@@ -39,7 +40,7 @@ com.apple.dt.simulatelocation
 2. **回环 VPN（必需，唯一可用通道；蜂窝下受系统路由限制）**
    - 设备上安装 LocalDevVPN（[id6755608044](https://apps.apple.com/app/id6755608044)）。上游 README 宣布其已被 App Store 下架：已安装/已购买的用户不受影响，可从“已购项目”重新下载；新用户需从 [jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) 自行构建侧载（需付费证书的 VPN entitlement）。StosVPN 同样已下架。
    - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。**回环 VPN 隧道 `10.7.0.1:49152` 是唯一可用通道**：开发者服务（remotepairingd）会对来自本机回环/网卡地址的 pair-verify 直接复位连接（实测 `连接被复位, stage pairing-verify`），只接受经隧道换源后发起的配对。
-   - **蜂窝网络**：蜂窝数据开启时 iOS 会覆盖隧道路由（上游 [issue #31](https://github.com/jkcoxson/LocalDevVPN/issues/31)，Apple 限制；`/32` 与 `/24` 均实测无效）。**实测可用流程**：关闭蜂窝数据（无需 Wi-Fi）→ 保持 LocalDevVPN 连接 → 检测/传送成功 → 再开回蜂窝数据；若开回后保持重发被判中断，再次关闭蜂窝数据重传/恢复即可。根因解法为 VPN 侧 `enforceRoutes`（需上游支持）或付费证书内置 Network Extension。
+   - **蜂窝网络（1.3.0 自动编排）**：蜂窝数据开启时 iOS 会覆盖隧道路由（上游 [issue #31](https://github.com/jkcoxson/LocalDevVPN/issues/31)，`/32` 与 `/24` 均实测无效）。点传送/开始路线后 App 自动：唤起 LocalDevVPN → 等回调 → 关蜂窝数据 → 传送 → 开回蜂窝数据 → 按“定位轮询间隔”（默认 30 秒）或“线路发送间隔”（默认 10 秒）循环“关数据-下发-开数据”；点恢复则停计时并按“关数据-恢复-开数据-断开 VPN”收尾。开关蜂窝数据无公开 API：默认提示在控制中心手动开关并由 NWPathMonitor 自动检测后继续；在设置开启“用快捷指令自动开关蜂窝数据”并创建两个同名快捷指令（动作“设定蜂窝数据”关/开）后全自动。蜂窝模拟期间地图顶部横幅提示“使用Wi-Fi无线网络时会更加稳定”。根因解法为 VPN 侧 `enforceRoutes` 或付费证书内置 NE。
    - **回环端口开放 ≠ 可用**：`127.0.0.1:49152` 的 TCP 握手成功只代表配对端口开放。1.2.2 起“检测”完成完整开发者握手再判定可达；1.2.3 起有横幅与震动反馈；1.2.5 起诊断按地址逐条列出失败阶段，且除模拟中之外检测必做完整握手。
    - **StosVPN 已下架**：[SideStore/StosVPN](https://github.com/SideStore/StosVPN) 曾上架 App Store，2025-11 起下架（[SideStore issue #1093](https://github.com/SideStore/SideStore/issues/1093)），官方替代即 LocalDevVPN；侧载其 IPA 需要付费证书（NetworkExtension entitlement），免费签名不可用。
    - **自动启用/断开**：点“传送到此处”时若回环与隧道都不可达，App 会通过 `localdevvpn://enable?scheme=fakelocation` 自动唤起 LocalDevVPN 启动隧道，界面显示“正在启用调试组件…”，就绪后自动继续传送；点“恢复”还原真实定位后，App 会通过 `localdevvpn://disable?scheme=fakelocation` 立即断开 LocalDevVPN。
@@ -92,7 +93,7 @@ cd FakeLocation
 | 现象 | 处理 |
 | --- | --- |
 | 隧道不可达 | 点“传送到此处”会自动唤起 LocalDevVPN；也可点横幅或设置里的“一键连接 LocalDevVPN”。若仍失败，确认 LocalDevVPN 已连接、关闭其他占用 VPN 的工具后重新检测。 |
-| 蜂窝/无 Wi-Fi 下不可达 | 蜂窝数据开启时隧道路由被系统覆盖（issue #31，`/32`、`/24` 均无效）。实测流程：关蜂窝数据 + 保持 LocalDevVPN 连接 → 检测/传送 → 成功后开回蜂窝数据；或改用 Wi-Fi。根因解法为上游 `enforceRoutes` 或付费证书内置 NE。 |
+| 蜂窝/无 Wi-Fi 下不可达 | 1.3.0 自动编排“关蜂窝数据-下发-开蜂窝数据”循环（定点默认 30 秒、路线默认 10 秒，设置可调）；默认提示手动开关并自动检测，配两个快捷指令可全自动。根因是系统覆盖隧道路由（issue #31）；根因解法为上游 `enforceRoutes` 或付费证书内置 NE。 |
 | 检测显示可达但传送失败 | 1.2.1 及以前的检测只探测 TCP 端口，回环端口开放会造成误报；1.2.4 及以前在忙碌时也会跳过握手。1.2.5 起除模拟中之外检测必做完整握手；失败时弹窗与设置页“诊断”按地址给出失败阶段（pairing-tcp / pairing-verify / tunnel-tcp / tls-psk / rsd 等）。 |
 | 未安装 LocalDevVPN | 首次启动或点横幅时会提示“去 App Store 安装”。上游 README 宣布已下架：已购用户可从“已购项目”重新下载；否则从 [GitHub](https://github.com/jkcoxson/LocalDevVPN) 自行构建侧载（需要付费证书）。 |
 | 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |

@@ -8,6 +8,9 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var confirmForget = false
     @State private var importError: String?
+    @AppStorage(CellularDataSwitch.automationKey) private var cellularAutomation = false
+    @AppStorage(CellularDataSwitch.offNameKey) private var offShortcutName = "FakeLocationDataOff"
+    @AppStorage(CellularDataSwitch.onNameKey) private var onShortcutName = "FakeLocationDataOn"
 
     var body: some View {
         NavigationStack {
@@ -41,6 +44,38 @@ struct SettingsView: View {
                     Text("连接状态")
                 } footer: {
                     Text("FakeLocation 不包含 VPN 扩展。开发者服务只接受经回环 VPN 隧道（10.7.0.1:49152）换源后发起的配对；本机回环/网卡直连会在 pair-verify 被复位，因此隧道是唯一通道。“检测”会完成完整握手并给出结果横幅与逐地址诊断。蜂窝下 iOS 会覆盖隧道路由（/32 与 /24 均实测无效，上游已知限制），故蜂窝暂不可用，请改用 Wi-Fi。全部不可达时才自动启用 LocalDevVPN，恢复真实定位后自动断开。")
+                }
+
+                Section {
+                    Toggle("用快捷指令自动开关蜂窝数据", isOn: $cellularAutomation)
+                    if cellularAutomation {
+                        TextField("关数据快捷指令名称", text: $offShortcutName)
+                        TextField("开数据快捷指令名称", text: $onShortcutName)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("定位轮询间隔")
+                            Spacer()
+                            Text("\(Int(model.cellularCycleSeconds)) 秒")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $model.cellularCycleSeconds, in: 10...120, step: 5)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("线路发送间隔")
+                            Spacer()
+                            Text("\(Int(model.routeTransmitSeconds)) 秒")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $model.routeTransmitSeconds, in: 5...60, step: 5)
+                    }
+                } header: {
+                    Text("蜂窝数据模拟")
+                } footer: {
+                    Text("iOS 未开放开关蜂窝数据的 API。自动模式需在“快捷指令”App 建两个快捷指令：动作“设定蜂窝数据”分别为关/开，名称与上面一致；App 调用后自动跳回。未开启自动模式时，App 提示你在控制中心手动开关，并检测状态变化后自动继续。轮询间隔为定点模拟的重发周期；线路发送间隔为路线模拟的位置下发周期。")
                 }
 
                 Section {

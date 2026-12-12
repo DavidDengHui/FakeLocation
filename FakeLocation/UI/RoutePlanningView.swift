@@ -184,9 +184,30 @@ struct RoutePlanningView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("基准速度")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Text(String(format: "%.1f 米/秒 · %@", model.navigationBaseSpeed, Self.kmhText(model.navigationBaseSpeed)))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $model.navigationBaseSpeed, in: mode.baseSpeed * 0.3...mode.baseSpeed * 3)
+                Text("模拟时以基准速度加随机漂移运行；开始后仍可在地图面板实时调节。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .onChange(of: mode) { _, newMode in
+                model.navigationBaseSpeed = newMode.baseSpeed
+            }
         }
         .padding(14)
         .glassPanel(cornerRadius: 22)
+        .onAppear {
+            model.navigationBaseSpeed = mode.baseSpeed
+        }
     }
 
     private var searchCard: some View {

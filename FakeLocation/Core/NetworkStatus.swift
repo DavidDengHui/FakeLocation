@@ -25,6 +25,24 @@ enum NetworkStatus {
             && !path.usesInterfaceType(.wifi)
     }
 
+    static var hasTunnelInterface: Bool {
+        pathMonitor.currentPath.usesInterfaceType(.other)
+    }
+
+    static var cellularDataOn: Bool {
+        pathMonitor.currentPath.usesInterfaceType(.cellular)
+    }
+
+    // Path observation only; never opens a socket.
+    static func waitForPath(timeout: TimeInterval, _ predicate: (NWPath) -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if predicate(pathMonitor.currentPath) { return true }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        return predicate(pathMonitor.currentPath)
+    }
+
     struct ProbeResult: Sendable {
         let reachable: Bool
         let detail: String

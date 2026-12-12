@@ -149,6 +149,12 @@ struct MapScreen: View {
             if !model.pairing.hasPairing || model.tunnelState == .offline {
                 connectionBanner
             }
+            if model.cellularFlow {
+                cellularAdviceBanner
+            }
+            if let prompt = model.cellularPrompt {
+                cellularPromptCard(prompt)
+            }
             Spacer(minLength: 0)
             if let activity = model.activityText {
                 HStack(spacing: 10) {
@@ -271,6 +277,33 @@ struct MapScreen: View {
             }
         }
         .glassPanel(cornerRadius: 22)
+    }
+
+    private var cellularAdviceBanner: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "wifi")
+                .foregroundStyle(Theme.warning)
+            Text("使用Wi-Fi无线网络时会更加稳定")
+                .font(.footnote.weight(.medium))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassPanel(cornerRadius: 16, tint: Theme.warning.opacity(0.14))
+    }
+
+    private func cellularPromptCard(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text(text)
+                .font(.footnote.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .glassPanel(cornerRadius: 16, tint: Theme.accent.opacity(0.16))
     }
 
     private var connectionBanner: some View {
@@ -504,7 +537,7 @@ struct MapScreen: View {
                     Text(model.isNavigationPaused ? "路线模拟已暂停" : "正在模拟路线")
                         .font(.subheadline.weight(.semibold))
                     if let route = model.activeRoute {
-                        Text("\(route.mode.title) · 已完成 \(Int(model.navigationProgress * 100))% · 预计还需 \(Self.durationText(model.navigationRemaining / route.mode.baseSpeed))")
+                        Text("\(route.mode.title) · 已完成 \(Int(model.navigationProgress * 100))% · 预计还需 \(Self.durationText(model.navigationRemaining / max(model.navigationBaseSpeed, 0.1)))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -515,6 +548,16 @@ struct MapScreen: View {
             }
             ProgressView(value: model.navigationProgress)
                 .tint(Theme.accent)
+            HStack(spacing: 8) {
+                Image(systemName: "speedometer")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Slider(value: $model.navigationBaseSpeed,
+                       in: (model.activeRoute?.mode.baseSpeed ?? 1.35) * 0.3...(model.activeRoute?.mode.baseSpeed ?? 1.35) * 3)
+                Text(String(format: "%.1f 米/秒", model.navigationBaseSpeed))
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 70, alignment: .trailing)
+            }
             Button { model.toggleNavigationPause() } label: {
                 Label(model.isNavigationPaused ? "继续" : "暂停",
                       systemImage: model.isNavigationPaused ? "play.fill" : "pause.fill")
