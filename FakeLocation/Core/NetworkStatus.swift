@@ -40,6 +40,10 @@ enum NetworkStatus {
         pathMonitor.currentPath.usesInterfaceType(.cellular)
     }
 
+    static var onWiFi: Bool {
+        pathMonitor.currentPath.usesInterfaceType(.wifi)
+    }
+
     // Path observation only; never opens a socket. The predicate must hold
     // continuously for `stable` seconds: VPN connect/disconnect emits transient
     // interface-less paths that would otherwise fake a "data off" reading.

@@ -15,7 +15,7 @@ enum CellularDataSwitch {
 
     static var automationEnabled: Bool {
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: modeKey) != nil else { return true }
+        guard defaults.object(forKey: modeKey) != nil else { return false }
         return defaults.string(forKey: modeKey) != "manual"
     }
 

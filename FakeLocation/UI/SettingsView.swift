@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var confirmForget = false
     @State private var importError: String?
-    @AppStorage(CellularDataSwitch.modeKey) private var cellularMode = "auto"
+    @AppStorage(CellularDataSwitch.modeKey) private var cellularMode = "manual"
 
     var body: some View {
         NavigationStack {

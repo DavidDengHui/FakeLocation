@@ -465,8 +465,10 @@ final class AppModel: ObservableObject {
         }
         do {
             try ensurePairing()
-            cellularFlow = NetworkStatus.isCellularOnlyWithData
+            cellularFlow = !NetworkStatus.onWiFi
             if cellularFlow {
+                // LocalDevVPN only starts with a live network: data on first.
+                guard await switchCellularData(off: false) else { return }
                 guard await ensureVPNInterface() else { return }
                 guard await switchCellularData(off: true) else { return }
                 activityText = "正在传送位置…"
@@ -538,9 +540,10 @@ final class AppModel: ObservableObject {
         }
         do {
             try ensurePairing()
-            cellularFlow = NetworkStatus.isCellularOnlyWithData
+            cellularFlow = !NetworkStatus.onWiFi
             let start = route.points[0]
             if cellularFlow {
+                guard await switchCellularData(off: false) else { return }
                 guard await ensureVPNInterface() else { return }
                 guard await switchCellularData(off: true) else { return }
                 activityText = "正在启动路线模拟…"

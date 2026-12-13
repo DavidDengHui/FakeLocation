@@ -329,39 +329,58 @@ struct MapScreen: View {
                                           caption: model.cellularPromptOff ? "当前：开" : "当前：关")
                 Image(systemName: "arrow.right")
                     .font(.title2.weight(.bold))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.danger)
                 controlCenterCellularIcon(on: !model.cellularPromptOff,
                                           caption: model.cellularPromptOff ? "目标：关" : "目标：开")
             }
             Text(text)
                 .font(.title3.weight(.bold))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.danger)
                 .multilineTextAlignment(.center)
-            Text("从屏幕右上角下滑打开控制中心，点按上图样式的蜂窝数据图标")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            Text("从屏幕右上角下滑打开控制中心，点按上图样式的蜂窝数据图标；不操作无法继续")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
         .padding(.horizontal, 16)
-        .glassPanel(cornerRadius: 22, tint: Theme.accent.opacity(0.18))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.accent.opacity(0.55), lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .fill(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.78)))
+        .glassPanel(cornerRadius: 22, tint: Theme.danger.opacity(0.22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.danger.opacity(0.85), lineWidth: 2))
     }
 
+    // Mirrors the Control Center connectivity tile: glassy rounded square with
+    // a circular badge (green on / gray off) holding white cellular bars.
     private func controlCenterCellularIcon(on: Bool, caption: String) -> some View {
         VStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(on ? Color(red: 0.20, green: 0.78, blue: 0.35) : Color.gray.opacity(0.45))
-                .frame(width: 64, height: 64)
-                .overlay(
-                    Image(systemName: on ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(.white)
-                )
+            VStack(alignment: .leading, spacing: 3) {
+                Circle()
+                    .fill(on ? Color(red: 0.20, green: 0.78, blue: 0.35) : Color.gray)
+                    .frame(width: 34, height: 34)
+                    .overlay(
+                        Image(systemName: "cellularbars")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                    )
+                Spacer(minLength: 0)
+                Text("蜂窝数据")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(on ? "打开" : "关闭")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            .padding(10)
+            .frame(width: 92, height: 92)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.16)))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
             Text(caption)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.85))
         }
     }
 
