@@ -19,11 +19,13 @@ enum NetworkStatus {
         return monitor
     }
 
-    private static let wifiMonitor = makeMonitor(.wifi, "com.ddh.blink.path.wifi")
     private static let cellularMonitor = makeMonitor(.cellular, "com.ddh.blink.path.cell")
     private static let tunnelMonitor = makeMonitor(.other, "com.ddh.blink.path.tunnel")
 
-    static var onWiFi: Bool { wifiMonitor.currentPath.status == .satisfied }
+    // Association-level Wi-Fi check: a connected Wi-Fi can have no internet, so
+    // NWPath(.wifi) reports unsatisfied while en0 is clearly attached. Presence
+    // of an addressed, running en0 is the signal the user means by "on Wi-Fi".
+    static var onWiFi: Bool { hasWiFiAddress }
     static var cellularDataOn: Bool { cellularMonitor.currentPath.status == .satisfied }
     static var hasTunnelInterface: Bool { tunnelMonitor.currentPath.status == .satisfied }
 
