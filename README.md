@@ -1,8 +1,8 @@
-# FakeLocation
+# Reverie（云游）
 
 一个独立实现的 iOS 位置模拟 App：Apple 地图选点，一键把本机开发者定位服务切换到指定坐标，支持恢复真实定位。界面采用 iOS 26 的 Liquid Glass 风格，功能保持简单。
 
-- 显示名称：中文环境 `虚拟定位`，其他语言 `Fake Location`（正常安装经 .lproj 本地化生效；LiveContainer 直接读 Info.plist 原始名，故基础名设为 `虚拟定位`、en.lproj 覆写为 Fake Location，LC 更新后需重新导入刷新名称）
+- 显示名称：中文环境 `云游`，其他语言 `Reverie`（正常安装经 .lproj 本地化生效；LiveContainer 直接读 Info.plist 原始名，故基础名设为 `云游`、en.lproj 覆写为 Reverie，LC 更新后需重新导入刷新名称）
 - Bundle ID：`com.ddh.FakeLocation`
 - 最低系统：iOS 18.0（Liquid Glass 外观在 iOS 26+ 生效，旧系统自动使用毛玻璃回退）
 - 不包含授权、订阅、免费次数、账号、广告或统计
@@ -17,7 +17,7 @@
 ## 工作原理
 
 ```
-FakeLocation
+Reverie（云游）
   │  TCP 10.7.0.1:49152（回环 VPN 隧道，唯一可用通道）／127.0.0.1:49152（回环，仅回退）
   ▼
 RemotePairing（RPPairing，pair-verify / pair-setup）
@@ -28,7 +28,7 @@ com.apple.dt.simulatelocation
   setLocation(lat, lon) / clearLocation()
 ```
 
-配对文件（RPPairing）是 FakeLocation 作为“主机”与设备之间的长期凭据，保存在 App 沙盒的 Application Support 中（文件保护 + 排除备份）。模拟期间每 5 秒重发一次坐标并保持 DVT 会话；切换到其他 App 后，依靠“始终”定位权限与后台定位模式让进程继续运行。
+配对文件（RPPairing）是 Reverie 作为“主机”与设备之间的长期凭据，保存在 App 沙盒的 Application Support 中（文件保护 + 排除备份）。模拟期间每 5 秒重发一次坐标并保持 DVT 会话；切换到其他 App 后，依靠“始终”定位权限与后台定位模式让进程继续运行。
 
 坐标系：地图点选、搜索与界面显示使用 GCJ-02（苹果/高德/腾讯中国地图）。发送给开发者服务前自动转换为 WGS-84，因为 iOS 定位服务在输出时会再叠加一次 GCJ 偏移，不转换会产生约 500–1000 米偏差。手动输入坐标时可在“输入坐标”页选择 GCJ-02 或 WGS-84；搜索框支持 `wgs:纬度,经度` 前缀直接输入 WGS-84。境外坐标不做转换。
 
@@ -39,7 +39,7 @@ com.apple.dt.simulatelocation
    - 必须完成一次 Xcode 首次启动并同意许可；`xcode-select -p` 应指向 `Xcode.app/Contents/Developer`。
 2. **回环 VPN（必需，唯一可用通道；蜂窝下受系统路由限制）**
    - 设备上安装 LocalDevVPN（[id6755608044](https://apps.apple.com/app/id6755608044)）。上游 README 宣布其已被 App Store 下架：已安装/已购买的用户不受影响，可从“已购项目”重新下载；新用户需从 [jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) 自行构建侧载（需付费证书的 VPN entitlement）。StosVPN 同样已下架。
-   - FakeLocation 自身不创建 VPN（自带 VPN 扩展需要付费证书）。**回环 VPN 隧道 `10.7.0.1:49152` 是唯一可用通道**：开发者服务（remotepairingd）会对来自本机回环/网卡地址的 pair-verify 直接复位连接（实测 `连接被复位, stage pairing-verify`），只接受经隧道换源后发起的配对。
+   - Reverie 自身不创建 VPN（自带 VPN 扩展需要付费证书）。**回环 VPN 隧道 `10.7.0.1:49152` 是唯一可用通道**：开发者服务（remotepairingd）会对来自本机回环/网卡地址的 pair-verify 直接复位连接（实测 `连接被复位, stage pairing-verify`），只接受经隧道换源后发起的配对。
    - **蜂窝网络（1.3.0 自动编排）**：蜂窝数据开启时 iOS 会覆盖隧道路由（上游 [issue #31](https://github.com/jkcoxson/LocalDevVPN/issues/31)，`/32` 与 `/24` 均实测无效）。点传送/开始路线后 App 自动：唤起 LocalDevVPN → 等回调 → 关蜂窝数据 → 传送 → 开回蜂窝数据 → 按“定位轮询间隔”（默认 30 秒）或“线路发送间隔”（默认 10 秒）循环“关数据-下发-开数据”；点恢复则停计时并按“关数据-恢复-开数据-断开 VPN”收尾。开关蜂窝数据无公开 API：首次启动引导安装内置且经 Apple 签名的快捷指令 `CellularDataOff/On`（**两个**单动作指令，导入名即文件basename；`scripts/build_cellular_shortcut.py` 生成 + `shortcuts sign` 签名，避开条件编码跨版本漂移）；默认“手动操作”，设置下拉可切“自动运行”（自动才显示安装按钮与间隔滑杆）。无 Wi-Fi 时（蜂窝或完全无网）所有下发（传送/重新传送/路线/恢复）统一先检测蜂窝数据：没开先红色强提醒浮层提示手动开启 → 开启后跳开 VPN（VPN 需网络通才能启动）→ 回调关数据 → 下发 → 跳关 VPN → 提示开数据；浮层按控制中心真实样式绘制蜂窝数据磁贴（绿/灰圆徽+信号条），背景加深的红色玻璃。手动为“连续修改”：首次下发后保持数据关+VPN 开+会话存活的工作态，可连续改点、摇杆、路线而无需恢复（30 秒看门狗重发保持并探测断线，断线自动恢复网络态）；开数据暂停下发、关回自动恢复；仅“恢复”退出（清位置→关 VPN→提示开数据）。自动模式仍按间隔循环关/开数据。每次下发前先实测链路：工作态（数据关+VPN 开+链路通）直接复用；数据开+VPN 开只提示关数据、不重复跳开 VPN；缺什么补什么。VPN 唤起后要求接口稳定存在 2 秒（回调可能早于隧道建立）。传送后不强制提醒开数据，仅地图顶部横幅告知可开数据正常上网。会话失效（VPN 被断等）时指令自动重连重试一次，避免写入死连接。设置中亦有一键添加/分享安装按钮，手动模式隐藏两个间隔滑杆。蜂窝模拟期间地图顶部横幅提示“使用Wi-Fi无线网络时会更加稳定”。根因解法为 VPN 侧 `enforceRoutes` 或付费证书内置 NE。
    - **回环端口开放 ≠ 可用**：`127.0.0.1:49152` 的 TCP 握手成功只代表配对端口开放。1.2.2 起“检测”完成完整开发者握手再判定可达；1.2.3 起有横幅与震动反馈；1.2.5 起诊断按地址逐条列出失败阶段，且除模拟中之外检测必做完整握手。
    - **StosVPN 已下架**：[SideStore/StosVPN](https://github.com/SideStore/StosVPN) 曾上架 App Store，2025-11 起下架（[SideStore issue #1093](https://github.com/SideStore/SideStore/issues/1093)），官方替代即 LocalDevVPN；侧载其 IPA 需要付费证书（NetworkExtension entitlement），免费签名不可用。
@@ -73,12 +73,12 @@ cd FakeLocation
 ## 安装与首次使用
 
 1. 用 SideStore/AltStore 导入最新的 `FakeLocation-<版本>-<构建号>.ipa` 并安装。
-2. 在 App Store 安装 LocalDevVPN（免费）并允许其添加 VPN 配置。首次启动 FakeLocation 时会直接给出安装入口。
-3. 打开 FakeLocation：
+2. 在 App Store 安装 LocalDevVPN（免费）并允许其添加 VPN 配置。首次启动 Reverie 时会直接给出安装入口。
+3. 打开 Reverie：
    - 首次启动会自动打开设置页。
    - 点“检测”，确认“开发者服务可达”（完整握手，而非仅 TCP 端口）。
 4. 完成配对，二选一：
-   - **iOS 27+**：点“开始本机配对”，保持 Wi-Fi；然后到 **设置 → 隐私与安全性 → 开发者模式 → 与主机配对**，选择 FakeLocation，输入锁屏密码；App 会显示 6 位验证码，填入系统提示。
+   - **iOS 27+**：点“开始本机配对”，保持 Wi-Fi；然后到 **设置 → 隐私与安全性 → 开发者模式 → 与主机配对**，选择 Reverie（云游），输入锁屏密码；App 会显示 6 位验证码，填入系统提示。
    - **iOS 26**：在电脑上用 RemotePairing 工具（如 `idevice_pair`）生成 RPPairing 文件，传到设备后点“导入 RPPairing 文件…”。本机配对在 iOS 26 不可用。
 5. 回到地图：搜索地点、点按地图或输入坐标，点“传送到此处”。隧道未连接时会自动启用 LocalDevVPN（显示“正在启用调试组件…”），随后自动传送。
 6. 首次传送时允许定位权限；建议选择“始终”，否则切换到其他 App 后模拟可能中断。
@@ -99,7 +99,7 @@ cd FakeLocation
 | 配对页一直等待 | 确认 Wi-Fi 与本地网络权限；确认 Developer Mode 已开启；重新开始配对。 |
 | 配对文件无效 | 必须是 RPPairing（XML/Binary plist）文件；普通 lockdown 配对记录不能导入。 |
 | DDI 尚未挂载 | 用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。 |
-| 切换 App 后定位恢复 | 把定位权限改为“始终”；不要手动划掉 FakeLocation；保持回环 VPN 连接。 |
+| 切换 App 后定位恢复 | 把定位权限改为“始终”；不要手动划掉 Reverie；保持回环 VPN 连接。 |
 | 免费签名过期 | 用 SideStore 刷新签名。 |
 | 中国地图里模拟位置偏移几百米 | 使用 1.0.3 及以上版本（自动 GCJ-02/WGS-84 换算）。手动输入坐标时选对坐标系：GPS 设备/Google 地球为 WGS-84，高德/腾讯/苹果中国地图为 GCJ-02。 |
 

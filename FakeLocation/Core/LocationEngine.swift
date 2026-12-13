@@ -7,7 +7,7 @@ import idevice
 // simulation over RemotePairing + RSD.
 enum LocationEngine {
     private static let queue = DispatchQueue(label: "com.ddh.fakelocation.dvt", qos: .userInitiated)
-    private static let hostName = "FakeLocation"
+    private static let hostName = "Reverie"
     private static var adapter: OpaquePointer?
     private static var handshake: OpaquePointer?
     private static var server: OpaquePointer?
