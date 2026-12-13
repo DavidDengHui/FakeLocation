@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>云游</string>
+	<string>闪现</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -27,7 +27,7 @@
 			<string>com.ddh.FakeLocation</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>fakelocation</string>
+				<string>blink</string>
 			</array>
 		</dict>
 	</array>

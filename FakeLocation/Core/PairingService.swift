@@ -118,7 +118,7 @@ final class PairingService: ObservableObject {
         content.body = value
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(
-            identifier: "fakelocation.pairing.pin", content: content, trigger: nil))
+            identifier: "blink.pairing.pin", content: content, trigger: nil))
     }
 
     private func finished(_ result: Result<Data, FakeLocationError>) {
@@ -145,8 +145,8 @@ final class PairingService: ObservableObject {
     private func teardown() {
         pin = nil
         advertiser.stop()
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["fakelocation.pairing.pin"])
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["fakelocation.pairing.pin"])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["blink.pairing.pin"])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["blink.pairing.pin"])
         UIApplication.shared.isIdleTimerDisabled = false
         if backgroundTask != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTask)

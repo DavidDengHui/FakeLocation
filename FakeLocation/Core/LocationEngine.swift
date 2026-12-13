@@ -6,8 +6,8 @@ import idevice
 // VPN (StosVPN / LocalDevVPN) at 10.7.0.1:49152, then drives DVT location
 // simulation over RemotePairing + RSD.
 enum LocationEngine {
-    private static let queue = DispatchQueue(label: "com.ddh.fakelocation.dvt", qos: .userInitiated)
-    private static let hostName = "Reverie"
+    private static let queue = DispatchQueue(label: "com.ddh.blink.dvt", qos: .userInitiated)
+    private static let hostName = "Blink"
     private static var adapter: OpaquePointer?
     private static var handshake: OpaquePointer?
     private static var server: OpaquePointer?

@@ -11,7 +11,7 @@ enum NetworkStatus {
 
     private static let pathMonitor: NWPathMonitor = {
         let monitor = NWPathMonitor()
-        monitor.start(queue: DispatchQueue(label: "com.ddh.fakelocation.path"))
+        monitor.start(queue: DispatchQueue(label: "com.ddh.blink.path"))
         return monitor
     }()
 
@@ -28,7 +28,7 @@ enum NetworkStatus {
     // a monitor scoped to .other is required to see utun come and go.
     private static let tunnelMonitor: NWPathMonitor = {
         let monitor = NWPathMonitor(requiredInterfaceType: .other)
-        monitor.start(queue: DispatchQueue(label: "com.ddh.fakelocation.tunnelpath"))
+        monitor.start(queue: DispatchQueue(label: "com.ddh.blink.tunnelpath"))
         return monitor
     }()
 
@@ -116,7 +116,7 @@ enum NetworkStatus {
             let connection = NWConnection(host: NWEndpoint.Host(host),
                                           port: NWEndpoint.Port(rawValue: tunnelPort)!,
                                           using: .tcp)
-            let queue = DispatchQueue(label: "com.ddh.fakelocation.probe")
+            let queue = DispatchQueue(label: "com.ddh.blink.probe")
             var completed = false
             let finish: (Bool, String) -> Void = { reachable, detail in
                 guard !completed else { return }

@@ -248,7 +248,7 @@ final class AppModel: ObservableObject {
             showVPNInstallPrompt = true
             return false
         }
-        // LocalDevVPN starts the tunnel, then reopens fakelocation:// after
+        // LocalDevVPN starts the tunnel, then reopens blink:// after
         // about a second. Poll until the loopback port answers.
         for _ in 0..<20 {
             let probe = await NetworkStatus.probe(timeout: 1.5)

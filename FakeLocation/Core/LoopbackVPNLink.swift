@@ -7,7 +7,7 @@ import UIKit
 // not the guest's, so installation is judged by whether open() succeeds.
 enum LoopbackVPNLink {
     static let providerScheme = "localdevvpn"
-    static let callbackScheme = "fakelocation"
+    static let callbackScheme = "blink"
     private static let appStoreLink = URL(string: "https://apps.apple.com/app/id6755608044")!
 
     static var isLiveContainer: Bool {

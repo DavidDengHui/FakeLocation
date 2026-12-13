@@ -35,10 +35,10 @@ echo "==> Generating FakeLocation.xcodeproj"
 
 DERIVED="$ROOT/build/DerivedData"
 BUILD="$ROOT/build"
-APP="$DERIVED/Build/Products/Release-iphoneos/FakeLocation.app"
+APP="$DERIVED/Build/Products/Release-iphoneos/Blink.app"
 VERSION="$(sed -n 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' project.yml | head -1)"
 BUILD_NUMBER="$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' project.yml | head -1)"
-IPA_NAME="FakeLocation-${VERSION:-0.0.0}-${BUILD_NUMBER:-0}.ipa"
+IPA_NAME="Blink-${VERSION:-0.0.0}-${BUILD_NUMBER:-0}.ipa"
 IPA="$BUILD/$IPA_NAME"
 
 rm -rf "$BUILD/Payload" "$IPA"
