@@ -1,6 +1,5 @@
 import Combine
 import Foundation
-import Network
 import UIKit
 
 enum TunnelState: Equatable {
@@ -269,11 +268,11 @@ final class AppModel: ObservableObject {
     // transmit is bracketed by data off/on. Toggling is either automated through
     // user-created Shortcuts or guided and detected via the path monitor.
     private func switchCellularData(off: Bool) async -> Bool {
-        let want: (NWPath) -> Bool = off
-            ? { !$0.usesInterfaceType(.cellular) }
-            : { $0.usesInterfaceType(.cellular) && $0.status == .satisfied }
+        let satisfied: () -> Bool = off
+            ? { !NetworkStatus.cellularDataOn }
+            : { NetworkStatus.cellularDataOn }
         if await CellularDataSwitch.run(turnOn: !off),
-           await NetworkStatus.waitForPath(timeout: 20, want) {
+           await NetworkStatus.waitForCondition(timeout: 20, satisfied) {
             cellularPrompt = nil
             return true
         }
@@ -287,7 +286,7 @@ final class AppModel: ObservableObject {
                 ? "请手动关闭蜂窝数据，关闭后自动下发"
                 : "请开回蜂窝数据，检测到后自动继续"
         }
-        let ok = await NetworkStatus.waitForPath(timeout: 90, want)
+        let ok = await NetworkStatus.waitForCondition(timeout: 90, satisfied)
         cellularPrompt = nil
         if !ok {
             errorMessage = off
@@ -321,8 +320,8 @@ final class AppModel: ObservableObject {
         }
         // LocalDevVPN's callback can land before the tunnel is actually up;
         // require the interface to stay present for two seconds.
-        let ready = await NetworkStatus.waitForPath(timeout: 30, stable: 2.0) {
-            _ in NetworkStatus.hasTunnelInterface
+        let ready = await NetworkStatus.waitForCondition(timeout: 30, stable: 2.0) {
+            NetworkStatus.hasTunnelInterface
         }
         if !ready {
             errorMessage = "未检测到调试组件：请确认 LocalDevVPN 已连接后重试。"
@@ -371,8 +370,8 @@ final class AppModel: ObservableObject {
             cellularPromptOff = false
             cellularPrompt = "请开启蜂窝数据，恢复正常网络"
         }
-        let on = await NetworkStatus.waitForPath(timeout: 60) {
-            $0.usesInterfaceType(.cellular) && $0.status == .satisfied
+        let on = await NetworkStatus.waitForCondition(timeout: 60) {
+            NetworkStatus.cellularDataOn
         }
         cellularPrompt = nil
         disconnectLocalDevVPN()
@@ -380,8 +379,8 @@ final class AppModel: ObservableObject {
             cellularPromptOff = false
             cellularPrompt = "请开启蜂窝数据，恢复正常网络"
             Task { [weak self] in
-                _ = await NetworkStatus.waitForPath(timeout: 120) {
-                    $0.usesInterfaceType(.cellular) && $0.status == .satisfied
+                _ = await NetworkStatus.waitForCondition(timeout: 120) {
+                    NetworkStatus.cellularDataOn
                 }
                 if self?.cellularPrompt == "请开启蜂窝数据，恢复正常网络" {
                     self?.cellularPrompt = nil
@@ -395,8 +394,8 @@ final class AppModel: ObservableObject {
         cellularPrompt = "可以开启蜂窝数据了"
         disconnectLocalDevVPN()
         Task { [weak self] in
-            _ = await NetworkStatus.waitForPath(timeout: 120) {
-                $0.usesInterfaceType(.cellular) && $0.status == .satisfied
+            _ = await NetworkStatus.waitForCondition(timeout: 120) {
+                NetworkStatus.cellularDataOn
             }
             if self?.cellularPrompt == "可以开启蜂窝数据了" { self?.cellularPrompt = nil }
         }

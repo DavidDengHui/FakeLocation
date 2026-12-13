@@ -9,50 +9,38 @@ enum NetworkStatus {
     // peer route is overridden by iOS on cellular (LocalDevVPN issue #31).
     static let candidateHosts = [tunnelIP]
 
-    private static let pathMonitor: NWPathMonitor = {
-        let monitor = NWPathMonitor()
-        monitor.start(queue: DispatchQueue(label: "com.ddh.blink.path"))
+    // The default path (NWPathMonitor()) is NOT the right source: once a VPN
+    // tunnel is up it may become the default or go stale, so
+    // usesInterfaceType(.wifi/.cellular) misreports. Interface-scoped monitors
+    // report each interface family independently.
+    private static func makeMonitor(_ type: NWInterface.InterfaceType, _ label: String) -> NWPathMonitor {
+        let monitor = NWPathMonitor(requiredInterfaceType: type)
+        monitor.start(queue: DispatchQueue(label: label))
         return monitor
-    }()
+    }
 
-    // Cellular data on, no Wi-Fi: the system default route overrides the tunnel
-    // routes. With cellular data off (and no Wi-Fi) the tunnel routes apply.
+    private static let wifiMonitor = makeMonitor(.wifi, "com.ddh.blink.path.wifi")
+    private static let cellularMonitor = makeMonitor(.cellular, "com.ddh.blink.path.cell")
+    private static let tunnelMonitor = makeMonitor(.other, "com.ddh.blink.path.tunnel")
+
+    static var onWiFi: Bool { wifiMonitor.currentPath.status == .satisfied }
+    static var cellularDataOn: Bool { cellularMonitor.currentPath.status == .satisfied }
+    static var hasTunnelInterface: Bool { tunnelMonitor.currentPath.status == .satisfied }
+
+    // Cellular data on without Wi-Fi: the system default route overrides the
+    // tunnel routes. With cellular data off (and no Wi-Fi) the routes apply.
     static var isCellularOnlyWithData: Bool {
-        let path = pathMonitor.currentPath
-        return path.status == .satisfied
-            && path.usesInterfaceType(.cellular)
-            && !path.usesInterfaceType(.wifi)
+        cellularDataOn && !onWiFi
     }
 
-    // The default path never lists the tunnel (its routes are non-default), so
-    // a monitor scoped to .other is required to see utun come and go.
-    private static let tunnelMonitor: NWPathMonitor = {
-        let monitor = NWPathMonitor(requiredInterfaceType: .other)
-        monitor.start(queue: DispatchQueue(label: "com.ddh.blink.tunnelpath"))
-        return monitor
-    }()
-
-    static var hasTunnelInterface: Bool {
-        tunnelMonitor.currentPath.status == .satisfied
-    }
-
-    static var cellularDataOn: Bool {
-        pathMonitor.currentPath.usesInterfaceType(.cellular)
-    }
-
-    static var onWiFi: Bool {
-        pathMonitor.currentPath.usesInterfaceType(.wifi)
-    }
-
-    // Path observation only; never opens a socket. The predicate must hold
-    // continuously for `stable` seconds: VPN connect/disconnect emits transient
-    // interface-less paths that would otherwise fake a "data off" reading.
-    static func waitForPath(timeout: TimeInterval, stable: TimeInterval = 1.0,
-                            _ predicate: (NWPath) -> Bool) async -> Bool {
+    // Observation only; never opens a socket. The condition must hold stable
+    // continuously because VPN transitions emit transient readings.
+    static func waitForCondition(timeout: TimeInterval, stable: TimeInterval = 1.0,
+                                 _ condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         var heldSince: Date?
         while Date() < deadline {
-            if predicate(pathMonitor.currentPath) {
+            if condition() {
                 let now = Date()
                 if heldSince == nil { heldSince = now }
                 if now.timeIntervalSince(heldSince ?? now) >= stable { return true }
