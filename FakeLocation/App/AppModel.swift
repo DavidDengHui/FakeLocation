@@ -216,12 +216,17 @@ final class AppModel: ObservableObject {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 lastDiagnostic = await LocationEngine.lastFailureDetails()
-                if wasSimulating {
+                let cellular = cellularFlow
+                if cellular { await recoverCellularState() }
+                if wasSimulating && !cellular {
                     // The device may still be simulating; keep the session flag and retry
                     // the restore instead of silently dropping the UI state.
                     startKeepalive()
                 }
                 handle(error)
+                if cellular {
+                    errorMessage = (errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关，可重试恢复。"
+                }
             }
         }
     }
@@ -335,6 +340,34 @@ final class AppModel: ObservableObject {
     // Manual mode is one-shot: after a successful transmit the user may re-enable
     // data at will and the VPN is torn down immediately; locationd keeps the fix
     // for a while, hence the expiry warning in the UI.
+    // After an aborted cellular transmit the device must not stay in the
+    // data-off / VPN-on working state: bring data back on, then tear the VPN down.
+    private func recoverCellularState() async {
+        if CellularDataSwitch.automationEnabled {
+            _ = await CellularDataSwitch.run(turnOn: true)
+        } else {
+            cellularPromptOff = false
+            cellularPrompt = "请开启蜂窝数据，恢复正常网络"
+        }
+        let on = await NetworkStatus.waitForPath(timeout: 60) {
+            $0.usesInterfaceType(.cellular) && $0.status == .satisfied
+        }
+        cellularPrompt = nil
+        disconnectLocalDevVPN()
+        if !on {
+            cellularPromptOff = false
+            cellularPrompt = "请开启蜂窝数据，恢复正常网络"
+            Task { [weak self] in
+                _ = await NetworkStatus.waitForPath(timeout: 120) {
+                    $0.usesInterfaceType(.cellular) && $0.status == .satisfied
+                }
+                if self?.cellularPrompt == "请开启蜂窝数据，恢复正常网络" {
+                    self?.cellularPrompt = nil
+                }
+            }
+        }
+    }
+
     private func finishManualCellularSession() {
         cellularPromptOff = false
         cellularPrompt = "可以开启蜂窝数据了"
@@ -368,8 +401,13 @@ final class AppModel: ObservableObject {
                     failures += 1
                     if failures >= 3 {
                         self.lastDiagnostic = await LocationEngine.lastFailureDetails()
+                        let cellular = self.cellularFlow
                         await self.failSession()
+                        if cellular { await self.recoverCellularState() }
                         self.errorMessage = "路线模拟中断：\(error.localizedDescription)"
+                        if cellular {
+                            self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                        }
                         return
                     }
                 }
@@ -495,8 +533,13 @@ final class AppModel: ObservableObject {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             lastDiagnostic = await LocationEngine.lastFailureDetails()
+            let cellular = cellularFlow
             await failSession()
+            if cellular { await recoverCellularState() }
             handle(error)
+            if cellular {
+                errorMessage = (errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+            }
         }
     }
 
@@ -568,8 +611,13 @@ final class AppModel: ObservableObject {
             }
         } catch {
             lastDiagnostic = await LocationEngine.lastFailureDetails()
+            let cellular = cellularFlow
             await failSession()
+            if cellular { await recoverCellularState() }
             handle(error)
+            if cellular {
+                errorMessage = (errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+            }
         }
     }
 
@@ -613,9 +661,14 @@ final class AppModel: ObservableObject {
                         failures += 1
                         if failures >= 3 {
                             self.lastDiagnostic = await LocationEngine.lastFailureDetails()
+                            let cellular = self.cellularFlow
                             self.cancelNavigation()
                             await self.failSession()
+                            if cellular { await self.recoverCellularState() }
                             self.errorMessage = "路线模拟中断：\(error.localizedDescription)\n请确认回环 VPN 仍在运行，然后重新开始。"
+                            if cellular {
+                                self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                            }
                             return
                         }
                     }
@@ -683,8 +736,13 @@ final class AppModel: ObservableObject {
                     guard await self.switchCellularData(off: true) else {
                         failures += 1
                         if failures >= 3 {
+                            let cellular = self.cellularFlow
                             await self.failSession()
+                            if cellular { await self.recoverCellularState() }
                             self.errorMessage = "定位会话已中断：隧道不可达，请确认 LocalDevVPN 已连接后重新传送。"
+                            if cellular {
+                                self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                            }
                             return
                         }
                         continue
@@ -697,8 +755,13 @@ final class AppModel: ObservableObject {
                         failures += 1
                         if failures >= 3 {
                             self.lastDiagnostic = await LocationEngine.lastFailureDetails()
+                            let cellular = self.cellularFlow
                             await self.failSession()
+                            if cellular { await self.recoverCellularState() }
                             self.errorMessage = "定位会话已中断：\(error.localizedDescription)\n请关闭蜂窝数据后重新传送。"
+                            if cellular {
+                                self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                            }
                             return
                         }
                     }
