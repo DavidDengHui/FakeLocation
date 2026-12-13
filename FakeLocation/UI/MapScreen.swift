@@ -306,7 +306,7 @@ struct MapScreen: View {
                        ? "数据已开：下发暂停，线路继续移动，关数据后自动恢复"
                        : "数据已开：下发暂停，关数据后自动恢复；恢复可退出", color: Theme.danger)
         } else if model.isSimulating {
-            bannerLine("数据已关：可连续改点/摇杆/路线，点恢复退出并恢复正常网络", color: Theme.warning)
+            bannerLine("数据已关：可连续改点；可开数据正常上网（下发暂停），点恢复退出", color: Theme.warning)
         }
     }
 

@@ -166,20 +166,8 @@ final class AppModel: ObservableObject {
             do {
                 try ensurePairing()
                 if cellularFlow && cellularManual {
-                    // Continuous state is usually data-off + VPN-on already; only
-                    // fill in what is missing (VPN needs a live network to start).
-                    if !NetworkStatus.hasTunnelInterface {
-                        guard await switchCellularData(off: false) else {
-                            throw FakeLocationError.clearSimulationFailed
-                        }
-                        guard await ensureVPNInterface(force: true) else {
-                            throw FakeLocationError.tunnelUnavailable
-                        }
-                    }
-                    if NetworkStatus.cellularDataOn {
-                        guard await switchCellularData(off: true) else {
-                            throw FakeLocationError.clearSimulationFailed
-                        }
+                    guard await prepareCellularLink() else {
+                        throw FakeLocationError.clearSimulationFailed
                     }
                 } else if cellularFlow {
                     // Same sequence as manual, with shortcuts instead of prompts.
@@ -331,11 +319,44 @@ final class AppModel: ObservableObject {
             showVPNInstallPrompt = true
             return false
         }
-        let ready = await NetworkStatus.waitForPath(timeout: 30) { _ in NetworkStatus.hasTunnelInterface }
+        // LocalDevVPN's callback can land before the tunnel is actually up;
+        // require the interface to stay present for two seconds.
+        let ready = await NetworkStatus.waitForPath(timeout: 30, stable: 2.0) {
+            _ in NetworkStatus.hasTunnelInterface
+        }
         if !ready {
             errorMessage = "未检测到调试组件：请确认 LocalDevVPN 已连接后重试。"
         }
         return ready
+    }
+
+    // Every transmit first tests the link; a live working state is reused as-is.
+    // Only missing pieces are operated: data on + VPN on -> just prompt data off;
+    // data on + VPN down -> enable VPN (network is live) then prompt off;
+    // data off + dead link -> bring data on, restart VPN, then off again.
+    private func prepareCellularLink() async -> Bool {
+        if !NetworkStatus.cellularDataOn {
+            let probe = await NetworkStatus.probe(timeout: 2)
+            if probe.reachable { return true }
+        }
+        if NetworkStatus.cellularDataOn {
+            if !NetworkStatus.hasTunnelInterface {
+                guard await ensureVPNInterface(force: true) else { return false }
+            }
+            guard await switchCellularData(off: true) else { return false }
+            return await verifyCellularLink()
+        }
+        guard await switchCellularData(off: false) else { return false }
+        guard await ensureVPNInterface(force: true) else { return false }
+        guard await switchCellularData(off: true) else { return false }
+        return await verifyCellularLink()
+    }
+
+    private func verifyCellularLink() async -> Bool {
+        let probe = await NetworkStatus.probe(timeout: 3)
+        if probe.reachable { return true }
+        errorMessage = "隧道不可达：请确认 LocalDevVPN 已连接后重试。"
+        return false
     }
 
     // Manual mode is one-shot: after a successful transmit the user may re-enable
@@ -504,24 +525,12 @@ final class AppModel: ObservableObject {
             try ensurePairing()
             cellularFlow = !NetworkStatus.onWiFi
             if cellularFlow {
-                if cellularManual && isSimulating && !NetworkStatus.cellularDataOn
-                    && NetworkStatus.hasTunnelInterface {
-                    // Continuous mode: working state already live, send directly.
-                    activityText = "正在传送位置…"
-                    try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
-                    activityText = nil
-                } else {
-                    // LocalDevVPN only starts with a live network: data on first,
-                    // then always jump-enable while data is on (monitor can lag).
-                    guard await switchCellularData(off: false) else { return }
-                    guard await ensureVPNInterface(force: true) else { return }
-                    guard await switchCellularData(off: true) else { return }
-                    activityText = "正在传送位置…"
-                    try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
-                    activityText = nil
-                    if !cellularManual {
-                        _ = await switchCellularData(off: false)
-                    }
+                guard await prepareCellularLink() else { return }
+                activityText = "正在传送位置…"
+                try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
+                activityText = nil
+                if !cellularManual {
+                    _ = await switchCellularData(off: false)
                 }
                 appliedCoordinate = target
                 isSimulating = true
@@ -587,19 +596,11 @@ final class AppModel: ObservableObject {
             cellularFlow = !NetworkStatus.onWiFi
             let start = route.points[0]
             if cellularFlow {
-                if cellularManual && isSimulating && !NetworkStatus.cellularDataOn
-                    && NetworkStatus.hasTunnelInterface {
-                    activityText = "正在启动路线模拟…"
-                    try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
-                } else {
-                    guard await switchCellularData(off: false) else { return }
-                    guard await ensureVPNInterface(force: true) else { return }
-                    guard await switchCellularData(off: true) else { return }
-                    activityText = "正在启动路线模拟…"
-                    try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
-                    if !cellularManual {
-                        _ = await switchCellularData(off: false)
-                    }
+                guard await prepareCellularLink() else { return }
+                activityText = "正在启动路线模拟…"
+                try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
+                if !cellularManual {
+                    _ = await switchCellularData(off: false)
                 }
             } else {
                 guard await ensureTunnelReady() else { return }
