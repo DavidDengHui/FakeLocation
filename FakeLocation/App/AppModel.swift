@@ -302,17 +302,12 @@ final class AppModel: ObservableObject {
             return false
         }
         if off {
-            // The utun monitor can lag or report unrelated tunnels; verify the
-            // tunnel actually answers now that data is off, and jump-enable the
-            // VPN if it does not (restore included).
+            // Verify with data off (the only state where the tunnel answers on
+            // cellular). Never enable the VPN here: it needs a live network.
             let probe = await NetworkStatus.probe(timeout: 2)
             if !probe.reachable {
-                guard await ensureVPNInterface(force: true) else { return false }
-                let reprobe = await NetworkStatus.probe(timeout: 3)
-                guard reprobe.reachable else {
-                    errorMessage = "关闭数据后隧道仍不可达：请确认 LocalDevVPN 已连接后重试。"
-                    return false
-                }
+                errorMessage = "关闭数据后隧道仍不可达：请确认 LocalDevVPN 已连接后重试。"
+                return false
             }
         }
         return true
@@ -467,9 +462,10 @@ final class AppModel: ObservableObject {
             try ensurePairing()
             cellularFlow = !NetworkStatus.onWiFi
             if cellularFlow {
-                // LocalDevVPN only starts with a live network: data on first.
+                // LocalDevVPN only starts with a live network: data on first,
+                // then always jump-enable while data is on (monitor can lag).
                 guard await switchCellularData(off: false) else { return }
-                guard await ensureVPNInterface() else { return }
+                guard await ensureVPNInterface(force: true) else { return }
                 guard await switchCellularData(off: true) else { return }
                 activityText = "正在传送位置…"
                 try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
@@ -544,7 +540,7 @@ final class AppModel: ObservableObject {
             let start = route.points[0]
             if cellularFlow {
                 guard await switchCellularData(off: false) else { return }
-                guard await ensureVPNInterface() else { return }
+                guard await ensureVPNInterface(force: true) else { return }
                 guard await switchCellularData(off: true) else { return }
                 activityText = "正在启动路线模拟…"
                 try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
@@ -684,7 +680,15 @@ final class AppModel: ObservableObject {
                     do { try await Task.sleep(for: .seconds(interval)) } catch { return }
                     guard !Task.isCancelled, self.isSimulating, !self.isBusy,
                           let target = self.appliedCoordinate else { continue }
-                    guard await self.switchCellularData(off: true) else { continue }
+                    guard await self.switchCellularData(off: true) else {
+                        failures += 1
+                        if failures >= 3 {
+                            await self.failSession()
+                            self.errorMessage = "定位会话已中断：隧道不可达，请确认 LocalDevVPN 已连接后重新传送。"
+                            return
+                        }
+                        continue
+                    }
                     do {
                         try await LocationEngine.perform(.set(target),
                                                         pairingPath: try PairingStore.fileURL().path)

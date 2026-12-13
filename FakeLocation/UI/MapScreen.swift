@@ -337,17 +337,17 @@ struct MapScreen: View {
                 .font(.title3.weight(.bold))
                 .foregroundStyle(Theme.danger)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Text("从屏幕右上角下滑打开控制中心，点按上图样式的蜂窝数据图标；不操作无法继续")
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
         .padding(.horizontal, 16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.78)))
-        .glassPanel(cornerRadius: 22, tint: Theme.danger.opacity(0.22))
+        .glassPanel(cornerRadius: 22, tint: Theme.danger.opacity(0.30))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.danger.opacity(0.85), lineWidth: 2))
     }
 
@@ -380,7 +380,7 @@ struct MapScreen: View {
                 .strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
             Text(caption)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.secondary)
         }
     }
 
