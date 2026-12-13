@@ -24,35 +24,46 @@ enum LocationEngine {
                 failureDetails = ""
                 tunnelStage = nil
                 do {
-                    if case .set(let coordinate) = command, !coordinate.isValid {
-                        throw FakeLocationError.invalidCoordinate
-                    }
-                    // DVT requires a live connection for the simulated location to persist.
-                    // A failed command invalidates the retained session; the next attempt reconnects.
-                    let openedSession = simulation == nil
-                    if openedSession { try connect(pairingPath: pairingPath) }
-                    switch command {
-                    case .set(let coordinate):
-                        // Commands carry map (GCJ-02) coordinates; CoreLocation re-adds the
-                        // China shift on output, so the wire value must be WGS-84.
-                        let wgs = CoordinateTransform.gcj02ToWgs84(coordinate)
-                        try call("dvt.set", as: .locationSimulationFailed) {
-                            location_simulation_set(simulation, wgs.latitude, wgs.longitude)
-                        }
-                    case .clear:
-                        try call("dvt.clear", as: .clearSimulationFailed) {
-                            location_simulation_clear(simulation)
-                        }
-                        cleanup()
-                    case nil:
-                        if openedSession { cleanup() }
-                    }
+                    try execute(command, pairingPath: pairingPath)
                     continuation.resume()
                 } catch {
+                    // A retained session can outlive its tunnel (VPN teardown or
+                    // interface recreation): reconnect once and retry before failing.
                     cleanup()
-                    continuation.resume(throwing: error)
+                    do {
+                        try execute(command, pairingPath: pairingPath)
+                        continuation.resume()
+                    } catch {
+                        cleanup()
+                        continuation.resume(throwing: error)
+                    }
                 }
             }
+        }
+    }
+
+    private static func execute(_ command: LocationCommand?, pairingPath: String) throws {
+        if case .set(let coordinate) = command, !coordinate.isValid {
+            throw FakeLocationError.invalidCoordinate
+        }
+        // DVT requires a live connection for the simulated location to persist.
+        let openedSession = simulation == nil
+        if openedSession { try connect(pairingPath: pairingPath) }
+        switch command {
+        case .set(let coordinate):
+            // Commands carry map (GCJ-02) coordinates; CoreLocation re-adds the
+            // China shift on output, so the wire value must be WGS-84.
+            let wgs = CoordinateTransform.gcj02ToWgs84(coordinate)
+            try call("dvt.set", as: .locationSimulationFailed) {
+                location_simulation_set(simulation, wgs.latitude, wgs.longitude)
+            }
+        case .clear:
+            try call("dvt.clear", as: .clearSimulationFailed) {
+                location_simulation_clear(simulation)
+            }
+            cleanup()
+        case nil:
+            if openedSession { cleanup() }
         }
     }
 

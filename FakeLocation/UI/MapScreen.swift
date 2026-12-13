@@ -301,14 +301,12 @@ struct MapScreen: View {
 
     @ViewBuilder
     private var manualCellularBanner: some View {
-        if model.isNavigating {
-            if NetworkStatus.cellularDataOn {
-                bannerLine("数据已开：下发失效，线路继续移动，关数据后自动恢复", color: Theme.danger)
-            } else {
-                bannerLine("数据已关：可随时开启，开启后下发失效、关回自动恢复", color: Theme.warning)
-            }
+        if NetworkStatus.cellularDataOn {
+            bannerLine(model.isNavigating
+                       ? "数据已开：下发暂停，线路继续移动，关数据后自动恢复"
+                       : "数据已开：下发暂停，关数据后自动恢复；恢复可退出", color: Theme.danger)
         } else if model.isSimulating {
-            bannerLine("位置可能在 1–3 分钟内失效，失效后请恢复或重新传送", color: Theme.danger)
+            bannerLine("数据已关：可连续改点/摇杆/路线，点恢复退出并恢复正常网络", color: Theme.warning)
         }
     }
 
