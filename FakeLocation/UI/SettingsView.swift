@@ -356,7 +356,7 @@ struct SettingsView: View {
         guard let update = pendingUpdate else { return }
         let installed = SideloaderApp.installed()
         if installed.isEmpty {
-            updateNotice = "未检测到已安装的侧载软件（AltStore / SideStore / Feather / TrollStore）。可用 Safari 打开下载链接手动安装。"
+            updateNotice = "未检测到已安装的侧载软件（AltStore / SideStore / Feather / LiveContainer / 通广铁 / TrollStore）。可用 Safari 打开下载链接手动安装。"
             safariUpdateURL = update.downloadURL
             showUpdateNotice = true
             pendingUpdate = nil

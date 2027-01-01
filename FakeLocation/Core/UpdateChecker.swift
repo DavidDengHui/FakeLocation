@@ -95,17 +95,25 @@ struct SideloaderApp: Identifiable, Sendable {
         .init(id: "altstore", name: "AltStore", queryScheme: "altstore"),
         .init(id: "sidestore", name: "SideStore", queryScheme: "sidestore"),
         .init(id: "feather", name: "Feather", queryScheme: "feather"),
+        .init(id: "livecontainer", name: "LiveContainer", queryScheme: "livecontainer"),
+        .init(id: "gtgo", name: "通广铁", queryScheme: "gtgo"),
         .init(id: "trollstore", name: "TrollStore", queryScheme: "apple-magnifier"),
     ]
 
     func installURL(for ipa: URL) -> URL? {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        guard let encoded = ipa.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
         switch id {
         case "feather":
             return URL(string: "feather://install/" + ipa.absoluteString)
+        case "livecontainer":
+            return URL(string: "livecontainer://install?url=\(encoded)")
+        case "gtgo":
+            let bundleID = Bundle.main.bundleIdentifier ?? "com.ddh.Blink"
+            let encodedBundle = bundleID.addingPercentEncoding(withAllowedCharacters: allowed) ?? bundleID
+            return URL(string: "gtgo://install?url=\(encoded)&type=independent&bundleId=\(encodedBundle)")
         default:
-            var allowed = CharacterSet.alphanumerics
-            allowed.insert(charactersIn: "-._~")
-            guard let encoded = ipa.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
             return URL(string: "\(queryScheme)://install?url=\(encoded)")
         }
     }
