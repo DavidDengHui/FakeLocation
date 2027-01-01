@@ -54,6 +54,8 @@ xcodebuild \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   DEVELOPMENT_TEAM="" \
+  ENABLE_CODE_COVERAGE=NO \
+  DEPLOYMENT_POSTPROCESSING=YES \
   build
 
 if [ ! -d "$APP" ]; then
@@ -64,7 +66,8 @@ fi
 echo "==> Packaging unsigned IPA"
 mkdir -p "$BUILD/Payload"
 cp -R "$APP" "$BUILD/Payload/"
-(cd "$BUILD" && /usr/bin/zip -qry "$IPA_NAME" Payload)
+(cd "$BUILD" && COPYFILE_DISABLE=1 /usr/bin/zip -q -9 -r -y -X "$IPA_NAME" Payload)
+rm -rf "$BUILD/Payload"
 
 echo
 echo "Done: $IPA"
