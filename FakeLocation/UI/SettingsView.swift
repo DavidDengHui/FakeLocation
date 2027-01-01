@@ -8,6 +8,14 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var confirmForget = false
     @State private var importError: String?
+    @State private var isCheckingUpdate = false
+    @State private var pendingUpdate: AppUpdateInfo?
+    @State private var showUpdateAvailable = false
+    @State private var updateNotice: String?
+    @State private var showUpdateNotice = false
+    @State private var safariUpdateURL: URL?
+    @State private var installedSideloaders: [SideloaderApp] = []
+    @State private var showSideloaderChooser = false
 
     var body: some View {
         NavigationStack {
@@ -98,6 +106,18 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("版本", value: appVersion)
+                    Button {
+                        Task { await checkForUpdate() }
+                    } label: {
+                        HStack {
+                            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if isCheckingUpdate {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(isCheckingUpdate)
                     LabeledContent("地图", value: "Apple MapKit")
                     LabeledContent("定位协议", value: "Aurora Location / idevice (MIT)")
                     Text("不收集数据，不包含授权、订阅或广告。")
@@ -139,6 +159,34 @@ struct SettingsView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("删除后需要重新配对才能继续使用。")
+            }
+            .alert("发现新版本", isPresented: $showUpdateAvailable) {
+                Button("立即更新") { startInstallingPendingUpdate() }
+                Button("取消", role: .cancel) { pendingUpdate = nil }
+            } message: {
+                if let update = pendingUpdate {
+                    Text("新版本 \(update.version) (\(update.build))\n\(update.notes)")
+                }
+            }
+            .alert("检查更新", isPresented: $showUpdateNotice) {
+                if let url = safariUpdateURL {
+                    Button("用 Safari 打开") {
+                        let target = url
+                        safariUpdateURL = nil
+                        UIApplication.shared.open(target)
+                    }
+                }
+                Button("好", role: .cancel) { safariUpdateURL = nil }
+            } message: {
+                Text(updateNotice ?? "")
+            }
+            .confirmationDialog("选择侧载软件安装更新", isPresented: $showSideloaderChooser, titleVisibility: .visible) {
+                ForEach(installedSideloaders) { app in
+                    Button(app.name) { openInstaller(app) }
+                }
+                Button("取消", role: .cancel) { installedSideloaders = [] }
+            } message: {
+                Text("检测到多个侧载软件，请选择用于安装更新。")
             }
         }
     }
@@ -245,12 +293,7 @@ struct SettingsView: View {
                 .disabled(model.isSimulating)
         } else {
             Button { pairing.startAutomatic() } label: {
-                Label(pairing.gtgoInstalled ? "从通广铁自动获取配对" : "自动配对", systemImage: "sparkles")
-            }
-            if pairing.gtgoInstalled {
-                Button { pairing.requestGTGoPairing() } label: {
-                    Label("从通广铁获取配对文件", systemImage: "arrow.down.doc")
-                }
+                Label("自动配对", systemImage: "sparkles")
             }
             Button { importing = true } label: {
                 Label("导入配对文件…", systemImage: "doc.badge.plus")
@@ -288,6 +331,60 @@ struct SettingsView: View {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
         return "\(version) (\(build))"
+    }
+
+    private func checkForUpdate() async {
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
+        do {
+            if let update = try await UpdateChecker.fetchLatestUpdate() {
+                pendingUpdate = update
+                showUpdateAvailable = true
+            } else {
+                updateNotice = "当前已是最新版本 \(appVersion)。"
+                safariUpdateURL = nil
+                showUpdateNotice = true
+            }
+        } catch {
+            updateNotice = (error as? LocalizedError)?.errorDescription ?? "检查更新失败：\(error.localizedDescription)"
+            safariUpdateURL = nil
+            showUpdateNotice = true
+        }
+    }
+
+    private func startInstallingPendingUpdate() {
+        guard let update = pendingUpdate else { return }
+        let installed = SideloaderApp.installed()
+        if installed.isEmpty {
+            updateNotice = "未检测到已安装的侧载软件（AltStore / SideStore / Feather / TrollStore）。可用 Safari 打开下载链接手动安装。"
+            safariUpdateURL = update.downloadURL
+            showUpdateNotice = true
+            pendingUpdate = nil
+        } else if installed.count == 1 {
+            openInstaller(installed[0])
+        } else {
+            installedSideloaders = installed
+            showSideloaderChooser = true
+        }
+    }
+
+    private func openInstaller(_ app: SideloaderApp) {
+        guard let update = pendingUpdate else { return }
+        guard let url = app.installURL(for: update.downloadURL) else {
+            updateNotice = "无法生成 \(app.name) 安装链接。"
+            safariUpdateURL = nil
+            showUpdateNotice = true
+            return
+        }
+        installedSideloaders = []
+        UIApplication.shared.open(url) { opened in
+            guard !opened else { return }
+            DispatchQueue.main.async {
+                updateNotice = "无法打开 \(app.name)，请确认已安装后重试。"
+                safariUpdateURL = nil
+                showUpdateNotice = true
+            }
+        }
     }
 
     private var tunnelColor: Color {
