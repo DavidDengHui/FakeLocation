@@ -52,20 +52,17 @@ final class PairingService: ObservableObject {
         return UIApplication.shared.canOpenURL(url)
     }
 
-    /// 向通广铁请求导出配对文件：gtgo://exportpairing?type=classic|rp|all&x-success=<回调URL>。
-    /// 通广铁回调追加 data=<Base64>&type=&filename=；失败走 x-error 或错误参数；无回调时由通广铁弹分享面板。
+    /// 向通广铁请求导出配对文件：
+    /// gtgo://exportpairing?type=classic|rp|all&x-success=blink%3A%2F%2FpairingFile&x-error=...
+    /// 回调地址按百分号编码；通广铁回调追加 data=<Base64>&type=&filename=，
+    /// 失败回 x-error 或错误参数；无回调时由通广铁弹分享面板（其侧已实现）。
     func requestGTGoPairing(type: String = "classic") {
         guard !isBusy else { return }
-        var components = URLComponents()
-        components.scheme = "gtgo"
-        components.host = "exportpairing"
         let callback = "blink://pairingFile"
-        components.queryItems = [
-            URLQueryItem(name: "type", value: type),
-            URLQueryItem(name: "x-success", value: callback),
-            URLQueryItem(name: "x-error", value: callback),
-        ]
-        guard let url = components.url else { return }
+        guard let encodedType = type.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let encodedCallback = callback.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: "gtgo://exportpairing?type=\(encodedType)&x-success=\(encodedCallback)&x-error=\(encodedCallback)")
+        else { return }
         awaitingGTGo = true
         status = "正在从通广铁获取配对文件…"
         UIApplication.shared.open(url) { [weak self] opened in
