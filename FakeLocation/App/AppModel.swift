@@ -19,9 +19,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var showSettings = false
     @Published private(set) var tunnelState: TunnelState = .unknown
-    @Published private(set) var isLinkingVPN = false
+    @Published private(set) var isPreparingLoopback = false
     @Published private(set) var activityText: String?
-    @Published var showVPNInstallPrompt = false
     @Published var joystickVector: CGSize = .zero {
         didSet { updateJoystickLoop() }
     }
@@ -63,6 +62,7 @@ final class AppModel: ObservableObject {
     private var navigationTransmitTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
+    private var hotspotFlow = false
 
     private enum Keys {
         static let lastCoordinate = "fakeLocation.lastCoordinate"
@@ -83,10 +83,6 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
 
         if !pairing.hasPairing { showSettings = true }
-        if !UserDefaults.standard.bool(forKey: CellularDataSwitch.onboardedKey) {
-            UserDefaults.standard.set(true, forKey: CellularDataSwitch.onboardedKey)
-            showCellularSetup = true
-        }
     }
 
     var isFavorite: Bool {
@@ -145,7 +141,7 @@ final class AppModel: ObservableObject {
         guard !isBusy, !pairing.isBusy else { return }
         let target = selected
         let name = selectedName
-        Task { await apply(target: target, name: name) }
+        Task { _ = await apply(target: target, name: name) }
     }
 
     func restore() {
@@ -169,13 +165,12 @@ final class AppModel: ObservableObject {
                         throw FakeLocationError.clearSimulationFailed
                     }
                 } else if cellularFlow {
-                    // Same sequence as manual, with shortcuts instead of prompts.
                     guard await switchCellularData(off: false) else {
                         throw FakeLocationError.clearSimulationFailed
                     }
                     let pre = await NetworkStatus.probe(timeout: 2)
                     if !pre.reachable {
-                        guard await ensureVPNInterface(force: true) else {
+                        guard await ensureLoopbackReady(force: true) else {
                             throw FakeLocationError.tunnelUnavailable
                         }
                     }
@@ -191,7 +186,7 @@ final class AppModel: ObservableObject {
                 let wasManualCellular = cellularFlow && cellularManual
                 let wasAutoCellular = cellularFlow && !cellularManual
                 if wasAutoCellular {
-                    disconnectLocalDevVPN()
+                    disconnectLoopbackSession()
                     _ = await switchCellularData(off: false)
                 }
                 cellularFlow = false
@@ -199,8 +194,9 @@ final class AppModel: ObservableObject {
                 if wasManualCellular {
                     finishManualCellularSession()
                 } else if !wasAutoCellular {
-                    disconnectLocalDevVPN()
+                    disconnectLoopbackSession()
                 }
+                await closeHotspotAfterSession(always: true)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 lastDiagnostic = await LocationEngine.lastFailureDetails()
@@ -213,60 +209,60 @@ final class AppModel: ObservableObject {
                 }
                 handle(error)
                 if cellular {
-                    errorMessage = (errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关，可重试恢复。"
+                    errorMessage = "已中断并恢复数据与连接。"
                 }
             }
         }
     }
 
-    func connectLoopbackVPN() {
-        guard !isLinkingVPN, !isBusy else { return }
-        Task { _ = await enableVPNAndWait() }
-    }
-
-    func openLocalDevVPNStore() {
-        Task { await LoopbackVPNLink.openAppStore() }
+    func checkLoopback() {
+        guard !isPreparingLoopback, !isBusy else { return }
+        Task { _ = await prepareLoopbackAndWait() }
     }
 
     func handleOpenURL(_ url: URL) {
-        // VPN and cellular flows observe the path themselves; callbacks only
-        // need to bring the app forward, so no network work happens here.
+        guard url.scheme?.lowercased() == "blink" else { return }
+        let action = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
+        if action == "pairingfile" {
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if let raw = components?.queryItems?.first(where: { $0.name.lowercased() == "data" })?.value,
+               let data = PairingService.decodePairingBase64(raw) {
+                _ = pairing.acceptSideStorePairingData(data)
+            } else {
+                pairing.notePairingLinkError("SideStore 配对无效，请重试。")
+            }
+            showSettings = true
+        }
     }
 
-    private func enableVPNAndWait() async -> Bool {
-        isLinkingVPN = true
-        activityText = "正在启用调试组件…"
+    private var loopbackUnavailableMessage: String {
+        LocalLoopback.hasUsableInterface
+            ? "本地回环不可用，请重试。"
+            : "请连接 Wi-Fi 或开启热点。"
+    }
+
+    private func prepareLoopbackAndWait() async -> Bool {
+        isPreparingLoopback = true
+        activityText = "正在检测回环…"
         tunnelState = .checking
-        lastProbeDetail = "正在唤起 LocalDevVPN 启动调试组件…"
+        lastProbeDetail = ""
         defer {
-            isLinkingVPN = false
+            isPreparingLoopback = false
             if !isBusy { activityText = nil }
         }
-        guard await LoopbackVPNLink.enable() else {
-            tunnelState = .offline
-            showVPNInstallPrompt = true
-            return false
-        }
-        // LocalDevVPN starts the tunnel, then reopens blink:// after
-        // about a second. Poll until the loopback port answers.
-        for _ in 0..<20 {
-            let probe = await NetworkStatus.probe(timeout: 1.5)
-            lastProbeDetail = probe.detail
-            if probe.reachable {
-                tunnelState = .online
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(700))
+        let probe = await NetworkStatus.probe(timeout: 2.5)
+        lastProbeDetail = probe.detail
+        if probe.reachable {
+            tunnelState = .online
+            return true
         }
         tunnelState = .offline
-        errorMessage = FakeLocationError.tunnelUnavailable.localizedDescription
-            + "\n请确认已在 LocalDevVPN 中允许 VPN 配置后重新尝试。"
+        errorMessage = loopbackUnavailableMessage
         return false
     }
 
-    // Cellular flow: the tunnel only routes while cellular data is off, so each
-    // transmit is bracketed by data off/on. Toggling is either automated through
-    // user-created Shortcuts or guided and detected via the path monitor.
+    // MARK: - Legacy cellular helpers (工作流已停用，仅保留给旧 UI/路径编译)
+
     private func switchCellularData(off: Bool) async -> Bool {
         let satisfied: () -> Bool = off
             ? { !NetworkStatus.cellularDataOn }
@@ -295,44 +291,34 @@ final class AppModel: ObservableObject {
             return false
         }
         if off {
-            // Verify with data off (the only state where the tunnel answers on
-            // cellular). Never enable the VPN here: it needs a live network.
             let probe = await NetworkStatus.probe(timeout: 2)
             if !probe.reachable {
-                errorMessage = "关闭数据后隧道仍不可达：请确认 LocalDevVPN 已连接后重试。"
+                errorMessage = "关闭数据后回环仍不可达：请确认 Wi-Fi 或热点可用后重试。"
                 return false
             }
         }
         return true
     }
 
-    private func ensureVPNInterface(force: Bool = false) async -> Bool {
+    private func ensureLoopbackReady(force: Bool = false) async -> Bool {
         if !force && NetworkStatus.hasTunnelInterface { return true }
-        isLinkingVPN = true
-        activityText = "正在启用调试组件…"
+        isPreparingLoopback = true
+        activityText = "正在检测回环…"
         defer {
-            isLinkingVPN = false
+            isPreparingLoopback = false
             if !isBusy { activityText = nil }
         }
-        guard await LoopbackVPNLink.enable() else {
-            showVPNInstallPrompt = true
-            return false
+        let probe = await NetworkStatus.probe(timeout: 2.5)
+        lastProbeDetail = probe.detail
+        if probe.reachable {
+            tunnelState = .online
+            return true
         }
-        // LocalDevVPN's callback can land before the tunnel is actually up;
-        // require the interface to stay present for two seconds.
-        let ready = await NetworkStatus.waitForCondition(timeout: 30, stable: 2.0) {
-            NetworkStatus.hasTunnelInterface
-        }
-        if !ready {
-            errorMessage = "未检测到调试组件：请确认 LocalDevVPN 已连接后重试。"
-        }
-        return ready
+        tunnelState = .offline
+        errorMessage = loopbackUnavailableMessage
+        return false
     }
 
-    // Every transmit first tests the link; a live working state is reused as-is.
-    // Only missing pieces are operated: data on + VPN on -> just prompt data off;
-    // data on + VPN down -> enable VPN (network is live) then prompt off;
-    // data off + dead link -> bring data on, restart VPN, then off again.
     private func prepareCellularLink() async -> Bool {
         if !NetworkStatus.cellularDataOn {
             let probe = await NetworkStatus.probe(timeout: 2)
@@ -340,13 +326,13 @@ final class AppModel: ObservableObject {
         }
         if NetworkStatus.cellularDataOn {
             if !NetworkStatus.hasTunnelInterface {
-                guard await ensureVPNInterface(force: true) else { return false }
+                guard await ensureLoopbackReady(force: true) else { return false }
             }
             guard await switchCellularData(off: true) else { return false }
             return await verifyCellularLink()
         }
         guard await switchCellularData(off: false) else { return false }
-        guard await ensureVPNInterface(force: true) else { return false }
+        guard await ensureLoopbackReady(force: true) else { return false }
         guard await switchCellularData(off: true) else { return false }
         return await verifyCellularLink()
     }
@@ -354,15 +340,10 @@ final class AppModel: ObservableObject {
     private func verifyCellularLink() async -> Bool {
         let probe = await NetworkStatus.probe(timeout: 3)
         if probe.reachable { return true }
-        errorMessage = "隧道不可达：请确认 LocalDevVPN 已连接后重试。"
+        errorMessage = loopbackUnavailableMessage
         return false
     }
 
-    // Manual mode is one-shot: after a successful transmit the user may re-enable
-    // data at will and the VPN is torn down immediately; locationd keeps the fix
-    // for a while, hence the expiry warning in the UI.
-    // After an aborted cellular transmit the device must not stay in the
-    // data-off / VPN-on working state: bring data back on, then tear the VPN down.
     private func recoverCellularState() async {
         if CellularDataSwitch.automationEnabled {
             _ = await CellularDataSwitch.run(turnOn: true)
@@ -374,7 +355,7 @@ final class AppModel: ObservableObject {
             NetworkStatus.cellularDataOn
         }
         cellularPrompt = nil
-        disconnectLocalDevVPN()
+        disconnectLoopbackSession()
         if !on {
             cellularPromptOff = false
             cellularPrompt = "请开启蜂窝数据，恢复正常网络"
@@ -392,7 +373,7 @@ final class AppModel: ObservableObject {
     private func finishManualCellularSession() {
         cellularPromptOff = false
         cellularPrompt = "可以开启蜂窝数据了"
-        disconnectLocalDevVPN()
+        disconnectLoopbackSession()
         Task { [weak self] in
             _ = await NetworkStatus.waitForCondition(timeout: 120) {
                 NetworkStatus.cellularDataOn
@@ -401,8 +382,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // Manual route: data stays off; the route keeps advancing in memory and this
-    // transmitter sends whenever data is off, skipping (not stopping) while on.
     private func startManualRouteTransmitter() {
         navigationTransmitTask?.cancel()
         navigationTransmitTask = Task { [weak self] in
@@ -427,7 +406,7 @@ final class AppModel: ObservableObject {
                         if cellular { await self.recoverCellularState() }
                         self.errorMessage = "路线模拟中断：\(error.localizedDescription)"
                         if cellular {
-                            self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                            self.errorMessage = (self.errorMessage ?? "") + "\n已恢复数据与回环连接。"
                         }
                         return
                     }
@@ -436,26 +415,57 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Hotspot fallback
+
+    private func ensureHotspotForTransmit() async -> Bool {
+        guard !LocalLoopback.hasUsableInterface else { return true }
+        guard HotspotSwitch.autoEnabled, HotspotSwitch.shortcutPrepared else { return true }
+        activityText = "正在开启热点…"
+        let opened = await HotspotSwitch.run()
+        guard opened else {
+            activityText = nil
+            errorMessage = "无法打开热点快捷指令。"
+            return false
+        }
+        let ready = await NetworkStatus.waitForCondition(timeout: 25) {
+            LocalLoopback.hasUsableInterface
+        }
+        activityText = nil
+        if ready {
+            hotspotFlow = true
+            HotspotSwitch.ownsHotspot = true
+            return true
+        }
+        errorMessage = "开启热点失败，请连接 Wi-Fi 或手动开启热点。"
+        return false
+    }
+
+    private func closeHotspotAfterSession(always: Bool) async {
+        let owned = hotspotFlow || HotspotSwitch.ownsHotspot
+        hotspotFlow = false
+        HotspotSwitch.ownsHotspot = false
+        guard HotspotSwitch.shortcutPrepared,
+              (owned || (always && HotspotSwitch.autoEnabled)),
+              HotspotSwitch.hasHotspotInterface else { return }
+        _ = await HotspotSwitch.run()
+    }
+
     private func ensureTunnelReady() async -> Bool {
-        // Never trust a cached .online: a stale green state skipped the VPN
-        // auto-enable and left teleports failing without any jump.
+        // Never trust a cached .online: re-probe before every teleport so a
+        // stale green state cannot hide a broken path.
         let probe = await NetworkStatus.probe()
         lastProbeDetail = probe.detail
         tunnelState = probe.reachable ? .online : .offline
         if tunnelState == .online { return true }
-        return await enableVPNAndWait()
+        return await prepareLoopbackAndWait()
     }
 
-    private func disconnectLocalDevVPN() {
+    private func disconnectLoopbackSession() {
         Task {
-            lastProbeDetail = "正在断开 LocalDevVPN…"
-            guard await LoopbackVPNLink.disable() else { return }
-            // The retained DVT session dies with the tunnel; drop it so the next
-            // command reconnects instead of writing into a dead socket.
+            // 只释放本 App 的 DVT 会话；本地回环接口由系统管理。
             await LocationEngine.disconnect()
-            try? await Task.sleep(for: .seconds(1.2))
-            tunnelState = .offline
-            lastProbeDetail = "已断开 LocalDevVPN"
+            tunnelState = .unknown
+            lastProbeDetail = ""
         }
     }
 
@@ -469,13 +479,17 @@ final class AppModel: ObservableObject {
             announceCheck("检测失败：\(result.detail)", ok: false)
             return
         }
-        // A TCP accept on loopback proved misleading; verify the full handshake.
-        guard pairing.hasPairing, !isSimulating else {
+        if isSimulating {
             tunnelState = .online
             lastProbeDetail = "模拟会话保持中，未重复验证"
-            announceCheck(pairing.hasPairing
-                          ? "开发者服务可达（模拟会话保持中）"
-                          : "端口可达：\(result.detail)（未配对，未验证握手）", ok: true)
+            announceCheck("服务可达，会话保持中", ok: true)
+            return
+        }
+        guard pairing.supportsDirectLink else {
+            lastDiagnostic = FakeLocationError.classicPairingRequired.localizedDescription
+            lastProbeDetail = lastDiagnostic
+            tunnelState = .offline
+            announceCheck("需要经典配对文件", ok: false)
             return
         }
         do {
@@ -486,10 +500,12 @@ final class AppModel: ObservableObject {
             tunnelState = .online
             announceCheck("握手成功 via \(host)", ok: true)
         } catch {
-            lastDiagnostic = await LocationEngine.lastFailureDetails()
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            let detail = await LocationEngine.lastFailureDetails()
+            lastDiagnostic = detail.isEmpty ? message : detail
             lastProbeDetail = lastDiagnostic
             tunnelState = .offline
-            announceCheck("握手失败：\(lastDiagnostic)", ok: false)
+            announceCheck("握手失败：\(message)", ok: false)
         }
     }
 
@@ -504,11 +520,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-
-    private func apply(target: Coordinate, name: String) async {
+    @discardableResult
+    private func apply(target: Coordinate, name: String) async -> Bool {
         guard target.isValid else {
             errorMessage = FakeLocationError.invalidCoordinate.localizedDescription
-            return
+            return false
         }
         isBusy = true
         errorMessage = nil
@@ -522,33 +538,20 @@ final class AppModel: ObservableObject {
         }
         do {
             try ensurePairing()
-            cellularFlow = !NetworkStatus.onWiFi
-            if cellularFlow {
-                guard await prepareCellularLink() else { return }
-                activityText = "正在传送位置…"
-                try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
-                activityText = nil
-                if !cellularManual {
-                    _ = await switchCellularData(off: false)
-                }
-                appliedCoordinate = target
-                isSimulating = true
-                monitor.start()
-                updateJoystickLoop()
-                remember(target: target, name: name)
-            } else {
-                guard await ensureTunnelReady() else { return }
-                activityText = "正在传送位置…"
-                try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
-                activityText = nil
-                appliedCoordinate = target
-                isSimulating = true
-                monitor.start()
-                updateJoystickLoop()
-                remember(target: target, name: name)
-            }
+            cellularFlow = false
+            guard await ensureHotspotForTransmit() else { return false }
+            guard await ensureTunnelReady() else { return false }
+            activityText = "正在传送位置…"
+            try await LocationEngine.perform(.set(target), pairingPath: try PairingStore.fileURL().path)
+            activityText = nil
+            appliedCoordinate = target
+            isSimulating = true
+            monitor.start()
+            updateJoystickLoop()
+            remember(target: target, name: name)
             startKeepalive()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return true
         } catch {
             lastDiagnostic = await LocationEngine.lastFailureDetails()
             let cellular = cellularFlow
@@ -556,8 +559,9 @@ final class AppModel: ObservableObject {
             if cellular { await recoverCellularState() }
             handle(error)
             if cellular {
-                errorMessage = (errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                errorMessage = (errorMessage ?? "") + "\n已恢复数据与回环连接。"
             }
+            return false
         }
     }
 
@@ -592,20 +596,12 @@ final class AppModel: ObservableObject {
         }
         do {
             try ensurePairing()
-            cellularFlow = !NetworkStatus.onWiFi
+            cellularFlow = false
             let start = route.points[0]
-            if cellularFlow {
-                guard await prepareCellularLink() else { return }
-                activityText = "正在启动路线模拟…"
-                try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
-                if !cellularManual {
-                    _ = await switchCellularData(off: false)
-                }
-            } else {
-                guard await ensureTunnelReady() else { return }
-                activityText = "正在启动路线模拟…"
-                try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
-            }
+            guard await ensureHotspotForTransmit() else { return }
+            guard await ensureTunnelReady() else { return }
+            activityText = "正在启动路线模拟…"
+            try await LocationEngine.perform(.set(start), pairingPath: try PairingStore.fileURL().path)
             appliedCoordinate = start
             selected = start
             activeRoute = route
@@ -617,9 +613,6 @@ final class AppModel: ObservableObject {
             monitor.start()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             runNavigationLoop(route)
-            if cellularFlow && cellularManual {
-                startManualRouteTransmitter()
-            }
         } catch {
             lastDiagnostic = await LocationEngine.lastFailureDetails()
             let cellular = cellularFlow
@@ -627,7 +620,7 @@ final class AppModel: ObservableObject {
             if cellular { await recoverCellularState() }
             handle(error)
             if cellular {
-                errorMessage = (errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
+                errorMessage = (errorMessage ?? "") + "\n已恢复数据与回环连接。"
             }
         }
     }
@@ -635,9 +628,7 @@ final class AppModel: ObservableObject {
     private func runNavigationLoop(_ route: PlannedRoute) {
         navigationTask?.cancel()
         navigationTask = Task { [weak self] in
-            // Cruise speed drifts around the mode's typical pace instead of
-            // being constant; an Ornstein-Uhlenbeck walk keeps it plausible.
-            var speed = route.mode.baseSpeed * 0.75
+            var speed = (self?.navigationBaseSpeed ?? route.mode.baseSpeed) * 0.75
             var failures = 0
             var last = ContinuousClock.now
             while !Task.isCancelled {
@@ -661,27 +652,18 @@ final class AppModel: ObservableObject {
                 let coordinate = route.coordinate(at: self.navigationTraveled)
                 self.appliedCoordinate = coordinate
                 self.selected = coordinate
-                // On cellular the keepalive cycle transmits at the configured
-                // interval; here we only advance the position in memory.
-                if !self.cellularFlow {
-                    do {
-                        try await LocationEngine.perform(.set(coordinate),
-                                                        pairingPath: try PairingStore.fileURL().path)
-                        failures = 0
-                    } catch {
-                        failures += 1
-                        if failures >= 3 {
-                            self.lastDiagnostic = await LocationEngine.lastFailureDetails()
-                            let cellular = self.cellularFlow
-                            self.cancelNavigation()
-                            await self.failSession()
-                            if cellular { await self.recoverCellularState() }
-                            self.errorMessage = "路线模拟中断：\(error.localizedDescription)\n请确认回环 VPN 仍在运行，然后重新开始。"
-                            if cellular {
-                                self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
-                            }
-                            return
-                        }
+                do {
+                    try await LocationEngine.perform(.set(coordinate),
+                                                    pairingPath: try PairingStore.fileURL().path)
+                    failures = 0
+                } catch {
+                    failures += 1
+                    if failures >= 3 {
+                        self.lastDiagnostic = await LocationEngine.lastFailureDetails()
+                        self.cancelNavigation()
+                        await self.failSession()
+                        self.errorMessage = "路线模拟中断：\(error.localizedDescription)\n请检查回环后重新开始。"
+                        return
                     }
                 }
                 if self.navigationTraveled >= route.distance - 0.2 {
@@ -731,8 +713,6 @@ final class AppModel: ObservableObject {
     private func startKeepalive() {
         keepalive?.cancel()
         if cellularFlow && cellularManual {
-            // Continuous mode keeps data off and the session alive; this watchdog
-            // re-sends periodically to hold the fix and detect a dead tunnel.
             keepalive = Task { [weak self] in
                 var failures = 0
                 while !Task.isCancelled {
@@ -750,7 +730,7 @@ final class AppModel: ObservableObject {
                             self.lastDiagnostic = await LocationEngine.lastFailureDetails()
                             await self.failSession()
                             await self.recoverCellularState()
-                            self.errorMessage = "定位会话已中断：\(error.localizedDescription)\n异常中断：已恢复为数据开、VPN 关。"
+                            self.errorMessage = "定位会话已中断：\(error.localizedDescription)\n已恢复数据与回环连接。"
                             return
                         }
                     }
@@ -773,10 +753,7 @@ final class AppModel: ObservableObject {
                             let cellular = self.cellularFlow
                             await self.failSession()
                             if cellular { await self.recoverCellularState() }
-                            self.errorMessage = "定位会话已中断：隧道不可达，请确认 LocalDevVPN 已连接后重新传送。"
-                            if cellular {
-                                self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
-                            }
+                            self.errorMessage = "定位会话已中断：请检查网络后重新传送。"
                             return
                         }
                         continue
@@ -793,14 +770,9 @@ final class AppModel: ObservableObject {
                             await self.failSession()
                             if cellular { await self.recoverCellularState() }
                             self.errorMessage = "定位会话已中断：\(error.localizedDescription)\n请关闭蜂窝数据后重新传送。"
-                            if cellular {
-                                self.errorMessage = (self.errorMessage ?? "") + "\n异常中断：已恢复为数据开、VPN 关。"
-                            }
                             return
                         }
                     }
-                    // A restore may have taken over mid-round; leave the data
-                    // state to it instead of racing its own off/on sequence.
                     guard !Task.isCancelled, !self.isBusy else { return }
                     _ = await self.switchCellularData(off: false)
                 }
@@ -822,7 +794,7 @@ final class AppModel: ObservableObject {
                     if failures >= 3 {
                         self.lastDiagnostic = await LocationEngine.lastFailureDetails()
                         await self.failSession()
-                        self.errorMessage = "定位会话已中断：\(error.localizedDescription)\n请确认回环 VPN 仍在运行，然后重新传送。"
+                        self.errorMessage = "定位会话已中断：\(error.localizedDescription)\n请检查回环后重新传送。"
                         return
                     }
                 }
@@ -842,6 +814,7 @@ final class AppModel: ObservableObject {
         monitor.stop()
         updateJoystickLoop()
         await LocationEngine.disconnect()
+        await closeHotspotAfterSession(always: false)
     }
 
     private func updateJoystickLoop() {
@@ -882,8 +855,6 @@ final class AppModel: ObservableObject {
         guard next.isValid else { return }
         appliedCoordinate = next
         selected = next
-        // With data on the tunnel cannot answer; the watchdog/transmitter picks
-        // the new coordinate up once data is off again.
         if cellularFlow && NetworkStatus.cellularDataOn { return }
         do {
             try await LocationEngine.perform(.set(next), pairingPath: try PairingStore.fileURL().path)
@@ -899,10 +870,15 @@ final class AppModel: ObservableObject {
             showSettings = true
             throw FakeLocationError.pairingMissing
         }
+        guard pairing.pairingKind.hasLockdown else {
+            showSettings = true
+            throw FakeLocationError.classicPairingRequired
+        }
     }
 
     private func handle(_ error: Error) {
-        if let error = error as? FakeLocationError, error == .pairingMissing {
+        if let error = error as? FakeLocationError,
+           error == .pairingMissing || error == .classicPairingRequired {
             showSettings = true
         }
         let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

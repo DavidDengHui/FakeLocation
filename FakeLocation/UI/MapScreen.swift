@@ -51,7 +51,7 @@ struct MapScreen: View {
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) {
-            if model.tunnelState == .offline || !model.pairing.hasPairing {
+            if model.tunnelState == .offline || !model.pairing.supportsDirectLink {
                 Button("打开设置") {
                     model.errorMessage = nil
                     model.showSettings = true
@@ -60,12 +60,6 @@ struct MapScreen: View {
             Button("好", role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
-        }
-        .alert("需要 LocalDevVPN", isPresented: $model.showVPNInstallPrompt) {
-            Button("去 App Store 安装") { model.openLocalDevVPNStore() }
-            Button("稍后", role: .cancel) {}
-        } message: {
-            Text("无法唤起 LocalDevVPN。若尚未安装，请在 App Store 免费安装并允许其添加 VPN 配置；若已安装，请确认它能正常打开。在 LiveContainer 中运行本 App 时，启用与断开都会自动跳回。")
         }
         .onAppear {
             guard !didAppear else { return }
@@ -150,7 +144,7 @@ struct MapScreen: View {
             if isSearching || !results.isEmpty || searchMessage != nil {
                 resultsPanel
             }
-            if !model.pairing.hasPairing || model.tunnelState == .offline {
+            if !model.pairing.supportsDirectLink || model.tunnelState == .offline {
                 connectionBanner
             }
             if model.cellularFlow {
@@ -385,28 +379,27 @@ struct MapScreen: View {
     private var connectionBanner: some View {
         Button {
             searchFocused = false
-            if model.pairing.hasPairing {
-                model.connectLoopbackVPN()
+            if model.pairing.supportsDirectLink {
+                model.checkLoopback()
             } else {
                 model.showSettings = true
             }
         } label: {
             HStack(spacing: 11) {
-                Image(systemName: model.pairing.hasPairing
-                      ? (cellularRouteBlocked ? "antenna.radiowaves.left.and.right.slash" : "wifi.exclamationmark")
+                Image(systemName: model.pairing.supportsDirectLink
+                      ? "wifi.exclamationmark"
                       : "link.badge.plus")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(cellularRouteBlocked ? Theme.danger : Theme.warning)
+                    .foregroundStyle(Theme.warning)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(bannerTitle)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(cellularRouteBlocked ? Theme.danger : .primary)
                     Text(bannerSubtitle)
                         .font(.caption)
-                        .foregroundStyle(cellularRouteBlocked ? Theme.danger.opacity(0.85) : .secondary)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                if model.pairing.hasPairing {
+                if model.pairing.supportsDirectLink {
                     Button("设置") {
                         searchFocused = false
                         model.showSettings = true
@@ -424,27 +417,22 @@ struct MapScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glassPanel(cornerRadius: 18, tint: (cellularRouteBlocked ? Theme.danger : Theme.warning).opacity(0.16))
-    }
-
-    private var cellularRouteBlocked: Bool {
-        model.pairing.hasPairing && NetworkStatus.isCellularOnlyWithData
+        .glassPanel(cornerRadius: 18, tint: Theme.warning.opacity(0.16))
     }
 
     private var bannerTitle: String {
         if let activity = model.activityText { return activity }
-        if model.isLinkingVPN { return "正在连接 LocalDevVPN…" }
-        guard model.pairing.hasPairing else { return "尚未完成设备配对" }
-        if NetworkStatus.isCellularOnlyWithData { return "蜂窝数据挡住隧道路由" }
-        return "回环 VPN 未连接"
+        if model.isPreparingLoopback { return "正在检测回环…" }
+        guard model.pairing.supportsDirectLink else { return "需要经典配对文件" }
+        return "本机直连不可用"
     }
 
     private var bannerSubtitle: String {
-        guard model.pairing.hasPairing else { return "点按这里完成配对或导入配对文件" }
-        if NetworkStatus.isCellularOnlyWithData {
-            return "关闭蜂窝数据（保持 LocalDevVPN 连接）后重试，传送成功后可再开回"
+        guard model.pairing.supportsDirectLink else { return "点按配对（免 VPN）" }
+        if !LocalLoopback.hasUsableInterface {
+            return "需 Wi-Fi 或热点"
         }
-        return "点按自动唤起 LocalDevVPN 连接并跳回"
+        return "点按检测直连"
     }
 
     private var mapControls: some View {

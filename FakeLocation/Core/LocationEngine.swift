@@ -1,34 +1,27 @@
 import Foundation
+#if !targetEnvironment(simulator)
 import idevice
+import Darwin
 
-// Derived in part from Locus / Aurora Location, MIT licensed.
-// Connects to the device's own developer service through an external loopback
-// VPN (StosVPN / LocalDevVPN) at 10.7.0.1:49152, then drives DVT location
-// simulation over RemotePairing + RSD.
+/// 通过本机回环直连 lockdownd（62078）→ CoreDeviceProxy → RSD → DVT，
+/// 不经过 RemotePairing 49152，也不依赖第三方 VPN。
 enum LocationEngine {
     private static let queue = DispatchQueue(label: "com.ddh.blink.dvt", qos: .userInitiated)
-    private static let hostName = "Blink"
-    private static var adapter: OpaquePointer?
-    private static var handshake: OpaquePointer?
+    private static let linkLabel = "BlinkLocation"
+    private static var tunnel: DirectDeviceTunnel?
     private static var server: OpaquePointer?
     private static var simulation: OpaquePointer?
     private static var failureDetails = ""
-    private static var tunnelStage: String?
-    // Last host that completed a full handshake; survives session cleanup so a
-    // probe-only connect can still report which address worked.
     private static var connectedHost: String?
 
     static func perform(_ command: LocationCommand?, pairingPath: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 failureDetails = ""
-                tunnelStage = nil
                 do {
                     try execute(command, pairingPath: pairingPath)
                     continuation.resume()
                 } catch {
-                    // A retained session can outlive its tunnel (VPN teardown or
-                    // interface recreation): reconnect once and retry before failing.
                     cleanup()
                     do {
                         try execute(command, pairingPath: pairingPath)
@@ -46,19 +39,16 @@ enum LocationEngine {
         if case .set(let coordinate) = command, !coordinate.isValid {
             throw FakeLocationError.invalidCoordinate
         }
-        // DVT requires a live connection for the simulated location to persist.
         let openedSession = simulation == nil
         if openedSession { try connect(pairingPath: pairingPath) }
         switch command {
         case .set(let coordinate):
-            // Commands carry map (GCJ-02) coordinates; CoreLocation re-adds the
-            // China shift on output, so the wire value must be WGS-84.
             let wgs = CoordinateTransform.gcj02ToWgs84(coordinate)
-            try call("dvt.set", as: .locationSimulationFailed) {
+            try call(as: .locationSimulationFailed) {
                 location_simulation_set(simulation, wgs.latitude, wgs.longitude)
             }
         case .clear:
-            try call("dvt.clear", as: .clearSimulationFailed) {
+            try call(as: .clearSimulationFailed) {
                 location_simulation_clear(simulation)
             }
             cleanup()
@@ -88,98 +78,32 @@ enum LocationEngine {
         }
     }
 
-
     private static func connect(pairingPath: String) throws {
-        var lastError: Error?
-        var attempts: [String] = []
-        for host in NetworkStatus.candidateHosts {
-            do {
-                try connect(host: host, pairingPath: pairingPath)
-                return
-            } catch {
-                cleanup()
-                attempts.append("\(host): \(failureDetails)")
-                lastError = error
-            }
-        }
-        failureDetails = attempts.joined(separator: " | ")
-        throw lastError ?? FakeLocationError.tunnelUnavailable
-    }
-
-    private static func connect(host: String, pairingPath: String) throws {
-        idevice_set_global_timeout(10)
-        var pairing: OpaquePointer?
-        try call("pairing.read", as: .pairingInvalid) {
-            pairingPath.withCString { rp_pairing_file_read($0, &pairing) }
-        }
-        guard let pairing else { throw FakeLocationError.pairingInvalid }
-        defer { rp_pairing_file_free(pairing) }
-
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(NetworkStatus.tunnelPort).bigEndian
-        guard host.withCString({ inet_pton(AF_INET, $0, &address.sin_addr) }) == 1 else {
-            throw FakeLocationError.tunnelUnavailable
-        }
-        try call("tunnel.create", as: .tunnelUnavailable) {
-            withUnsafePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    aurora_tunnel_create_rppairing_with_progress($0,
-                        socklen_t(MemoryLayout<sockaddr_in>.size),
-                        hostName, pairing, nil, nil, &adapter, &handshake) { stage, completed in
-                            let name: String
-                            switch stage {
-                            case 1: name = "pairing-tcp"
-                            case 2: name = "pairing-verify"
-                            case 3: name = "listener-create"
-                            case 4: name = "tunnel-tcp"
-                            case 5: name = "tls-psk"
-                            case 6: name = "adapter-connect"
-                            case 7: name = "rsd-handshake"
-                            default: return
-                            }
-                            // Native callbacks finish before this serialized FFI call returns.
-                            LocationEngine.tunnelStage = completed ? nil : name
-                            DiagnosticLog.event("tunnel.\(name).\(completed ? "ok" : "begin")")
-                        }
-                }
-            }
-        }
-        // Pair-verify may refresh long-term keys in place; keep the updated file.
-        if let data = try? PairingStore.serialize(pairing) {
-            try? data.write(to: URL(fileURLWithPath: pairingPath),
-                            options: [.atomic, .completeFileProtection])
-        }
-        try call("rsd.connect", as: .dvtConnectionFailed) {
-            remote_server_connect_rsd(adapter, handshake, &server)
-        }
-        try call("dvt.location-service", as: .developerImageUnavailable) {
-            location_simulation_new(server, &simulation)
-        }
-        connectedHost = host
-    }
-
-    private static func call(_ stage: String, as failure: FakeLocationError,
-                             operation: () -> UnsafeMutablePointer<IdeviceFfiError>?) throws {
-        DiagnosticLog.event("\(stage).begin")
         do {
-            try checked(operation(), as: failure)
-            DiagnosticLog.event("\(stage).ok")
-        } catch {
-            if let tunnelStage {
-                DiagnosticLog.event("tunnel.\(tunnelStage).failed \(failureDetails)")
-                self.tunnelStage = nil
+            let opened = try DirectDeviceTunnel.open(pairingPath: pairingPath, label: linkLabel)
+            tunnel = opened
+            try call(as: .dvtConnectionFailed) {
+                remote_server_connect_rsd(opened.adapter, opened.handshake, &server)
             }
-            DiagnosticLog.event("\(stage).failed \(failureDetails)")
+            try call(as: .developerImageUnavailable) {
+                location_simulation_new(server, &simulation)
+            }
+            connectedHost = "本机直连"
+            failureDetails = ""
+        } catch {
+            if let linkError = error as? DeviceLinkError {
+                failureDetails = linkError.diagnostic
+            } else if failureDetails.isEmpty {
+                failureDetails = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+            cleanup()
             throw error
         }
     }
 
-    private static func checked(_ error: UnsafeMutablePointer<IdeviceFfiError>?,
-                                as failure: FakeLocationError) throws {
-        guard let error else { return }
-        // Peer messages may contain private data. Expose only categories and numeric codes.
+    private static func call(as failure: FakeLocationError,
+                             operation: () -> UnsafeMutablePointer<IdeviceFfiError>?) throws {
+        guard let error = operation() else { return }
         let message = error.pointee.message.flatMap { String(validatingUTF8: $0) }?.lowercased() ?? ""
         let category: String
         if message.contains("connection refused") || message.contains("connectionrefused") {
@@ -203,22 +127,29 @@ enum LocationEngine {
         } else {
             category = "其他协议错误"
         }
-        let stage = tunnelStage ?? (message.contains("tls tunnel:") ? "tunnel-tcp" :
-            (message.contains("connect:") ? "pairing-tcp" : "unspecified"))
-        failureDetails = "\(failure.rawValue): \(category), code \(error.pointee.code), sub \(error.pointee.sub_code), stage \(stage)"
+        failureDetails = "\(failure.rawValue): \(category), code \(error.pointee.code), sub \(error.pointee.sub_code)"
         idevice_error_free(error)
         throw failure
     }
 
     private static func cleanup() {
-        // LocationSimulation BORROWS RemoteServer. Free in reverse dependency order.
         if let simulation { location_simulation_free(simulation) }
         simulation = nil
         if let server { remote_server_free(server) }
         server = nil
-        if let handshake { rsd_handshake_free(handshake) }
-        handshake = nil
-        if let adapter { adapter_free(adapter) }
-        adapter = nil
+        if let tunnel {
+            tunnel.close()
+            self.tunnel = nil
+        }
     }
 }
+#else
+enum LocationEngine {
+    static func perform(_ command: LocationCommand?, pairingPath: String) async throws {
+        throw FakeLocationError.tunnelUnavailable
+    }
+    static func disconnect() async {}
+    static func lastFailureDetails() async -> String { "模拟器环境不支持定位模拟" }
+    static func lastConnectedHost() async -> String? { nil }
+}
+#endif

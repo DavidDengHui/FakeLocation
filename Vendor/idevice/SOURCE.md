@@ -41,7 +41,7 @@ target: aarch64-apple-ios
 minimum deployment target: iOS 17.0
 profile: release
 default features: disabled
-features: ring,remote_pairing,tunnel_tcp_stack,dvt,location_simulation
+features: ring,remote_pairing,tunnel_tcp_stack,dvt,location_simulation,afc,installation_proxy,misagent,heartbeat,pair
 ```
 
 Aurora Location itself has an iOS 18.0 deployment target. The library's lower
@@ -55,9 +55,12 @@ The patch supplies the C ABI needed by Aurora Location:
 - Callbacks for the PIN, Bonjour TXT data/listening port, and relay connection.
 - Pairing-file serialization with ownership safe across the C boundary.
 - Bounded remote-pairing tunnel, RSD and DVT location operations.
+- VPN-free local-loopback transport for loopback targets on iOS (IPv4-mapped IPv6 on lo0 sourced from Wi-Fi/Personal Hotspot interface; technique from zhosix/ldprobe, adapted from the approach documented by LiveContainer-BuiltInJIT), with per-strategy RPPairing handshake retry and tunnel reconnect.
 - DVT set and clear calls that do not wait for replies those methods do not send.
 - Borrowed ownership for the location client/server relationship.
 - Removal of private pairing-key logging.
+- Cap CoreDeviceProxy TCP adapter MSS at `min(MTU, 8192) - 60` (same as SideInstaller/upstream edf2587), preventing large AFC uploads over the direct tunnel from stalling after the initial burst when the reported tunnel MTU is much larger than the iPhone accepts.
+- Build includes heartbeat and classic lockdown pairing FFI (`heartbeat_*`, `lockdownd_pair`) so 6.x can use the VPN-free lockdownd → CoreDeviceProxy → RSD route.
 
 The process-wide pairing slot intentionally matches the app's single pairing
 screen. Concurrent pairing sessions require a future session-handle ABI.
@@ -69,13 +72,23 @@ functions declared in `idevice.h`.
 
 ## Recorded artifacts
 
-Built on 2026-09-09 with Xcode 26.6, iPhoneOS 26.5 SDK and Rust 1.93.1:
+Rebuilt on 2026-12-25 with Xcode 27.3, iPhoneOS 27.3 SDK and Rust 1.93.1 (crates.io mirror used for fetching):
 
 ```text
 735ead5f87f6b44b2ba033abfef3159e0d27dbf7a1bad44da4a305378e4f1131  Cargo.lock
-9f3e7d862dc0d17a259cf292223b16b9936989a5cfdfee83e4ddc393ea540344  aurora-ios.patch
-8b05783cfc7496edc25c0429fa91e2069a2c5d2c30c9f1c7e4bc8de9410cdabf  idevice.h
-87c1b34bedd1e3568b8540f04fda92a0bf1e6c2845a3a9ded271645e91a31e7f  libidevice_ffi.a
+59fe990e8fa5a240399aafeb44c6ca926df7dfa5bc9b75e3ff250ca85f9cb078  aurora-ios.patch
+6c42d428dd8a820d5ab073d472c41d1d10aa4cb62fcd609848bdff6b72e5506d  idevice.h
+b55fab2de077949bc299f17665ae4589775d32426fc348ea1377062f3f4f7d90  libidevice_ffi.a
+d98e25796e1135d892d81e6922a61e78e82b3d6c33322112e9eca1e089c7a300  module.modulemap
+```
+
+Rebuilt on 2026-12-24 with Xcode 27.3, iPhoneOS 27.3 SDK and Rust 1.93.1 (crates.io mirror used for fetching):
+
+```text
+735ead5f87f6b44b2ba033abfef3159e0d27dbf7a1bad44da4a305378e4f1131  Cargo.lock
+e6339b592bc76d5c5f26f771839fba70d29668387483ba9ca719bc585ba18849  aurora-ios.patch
+6c42d428dd8a820d5ab073d472c41d1d10aa4cb62fcd609848bdff6b72e5506d  idevice.h
+58c059824d87f223152c4edeb0dfbea5a935b2b03577db83ab92adc640b8d776  libidevice_ffi.a
 d98e25796e1135d892d81e6922a61e78e82b3d6c33322112e9eca1e089c7a300  module.modulemap
 ```
 
@@ -98,6 +111,17 @@ This rebuild verified the arm64 slice and both `tunnel_create_rppairing` and
 `aurora_tunnel_create_rppairing_with_progress` symbols. The new callback is an
 optional direct C function pointer receiving only `(uint32_t stage, bool completed)`;
 its invocation and lifetime rules are documented in the generated declaration.
+
+Rebuilt on 2026-12-24 with the same pinned source, Cargo.lock, Rust 1.93.1,
+Xcode 27.3 and iPhoneOS 27.3 SDK to add the VPN-free local-loopback transport
+for loopback targets and the AFC/installation_proxy/misagent services needed
+by the 6.0 sideload feature. Recorded artifacts:
+
+```text
+e6339b592bc76d5c5f26f771839fba70d29668387483ba9ca719bc585ba18849  aurora-ios.patch
+962ffc28def57716b9b0072384c0ca36c4331ba725f9d5395b25c1c31a2e7768  libidevice_ffi.a
+6c42d428dd8a820d5ab073d472c41d1d10aa4cb62fcd609848bdff6b72e5506d  idevice.h
+```
 
 ## Validation record
 

@@ -8,11 +8,39 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var confirmForget = false
     @State private var importError: String?
-    @AppStorage(CellularDataSwitch.modeKey) private var cellularMode = "manual"
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    LabeledContent("回环方式", value: "本地回环")
+                    if !LocalLoopback.hasUsableInterface {
+                        Label("未连接 Wi-Fi 或热点", systemImage: "wifi.slash")
+                            .font(.caption)
+                            .foregroundStyle(Theme.danger)
+                    }
+                } header: {
+                    Text("回环方式")
+                } footer: {
+                    Text("Wi-Fi/热点直连，不占 VPN。")
+                }
+
+                Section {
+                    Button {
+                        Task { _ = await HotspotSwitch.install() }
+                    } label: {
+                        Label("添加热点快捷指令", systemImage: "personalhotspot")
+                    }
+                    Toggle("传送时自动开启热点", isOn: Binding(
+                        get: { HotspotSwitch.autoEnabled },
+                        set: { HotspotSwitch.autoEnabled = $0 }
+                    ))
+                } header: {
+                    Text("自动热点")
+                } footer: {
+                    Text("先添加快捷指令；无回环通道时自动开启，恢复位置后关闭。")
+                }
+
                 Section {
                     if let feedback = model.checkFeedback {
                         HStack(alignment: .top, spacing: 8) {
@@ -24,70 +52,11 @@ struct SettingsView: View {
                         }
                     }
                     tunnelRow
-                    if NetworkStatus.isCellularOnlyWithData && model.tunnelState != .online {
-                        Label("蜂窝数据挡住了隧道路由：关闭蜂窝数据（保持 LocalDevVPN 连接）后重试，传送成功后可再开回蜂窝数据。",
-                              systemImage: "antenna.radiowaves.left.and.right.slash")
-                            .font(.caption)
-                            .foregroundStyle(Theme.danger)
-                    }
-                    Button { model.connectLoopbackVPN() } label: {
-                        Label("一键连接 LocalDevVPN", systemImage: "arrow.triangle.2.circlepath.circle")
-                    }
-                    .disabled(model.isLinkingVPN || model.isBusy)
-                    Button { model.openLocalDevVPNStore() } label: {
-                        Label("安装 / 更新 LocalDevVPN（App Store）", systemImage: "arrow.down.circle")
-                    }
                     backgroundRow
                 } header: {
                     Text("连接状态")
                 } footer: {
-                    Text("开发者服务配对只接受经回环 VPN 隧道（10.7.0.1:49152）的连接。")
-                }
-
-                Section {
-                    Picker("开关方式", selection: $cellularMode) {
-                        Text("自动运行").tag("auto")
-                        Text("手动操作").tag("manual")
-                    }
-                    .pickerStyle(.menu)
-                    if cellularMode == "auto" {
-                        Button {
-                            Task { _ = await CellularDataSwitch.install(turnOn: false) }
-                        } label: {
-                            Label("添加关数据快捷指令", systemImage: "antenna.radiowaves.left.and.right.slash")
-                        }
-                        Button {
-                            Task { _ = await CellularDataSwitch.install(turnOn: true) }
-                        } label: {
-                            Label("添加开数据快捷指令", systemImage: "antenna.radiowaves.left.and.right")
-                        }
-                    }
-                    if cellularMode == "auto" {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("定位轮询间隔")
-                                Spacer()
-                                Text("\(Int(model.cellularCycleSeconds)) 秒")
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            Slider(value: $model.cellularCycleSeconds, in: 10...120, step: 5)
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("线路发送间隔")
-                                Spacer()
-                                Text("\(Int(model.routeTransmitSeconds)) 秒")
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            Slider(value: $model.routeTransmitSeconds, in: 5...60, step: 5)
-                        }
-                    }
-                } header: {
-                    Text("蜂窝数据模拟")
-                } footer: {
-                    Text("自动运行用内置签名快捷指令开关数据；手动操作提示手动开关、一次性下发。")
+                    Text("本机直连不占用 VPN。")
                 }
 
                 Section {
@@ -95,18 +64,24 @@ struct SettingsView: View {
                 } header: {
                     Text("设备配对")
                 } footer: {
-                    Text(pairing.hasPairing && model.isSimulating
-                         ? "模拟中不能删除配对。请先恢复真实定位。"
-                         : pairing.status)
+                    if pairing.isBusy {
+                        Text(pairing.status)
+                    } else if pairing.hasPairing && pairing.pairingKind.hasLockdown {
+                        Text("经典配对已就绪，免 VPN 直连。")
+                    } else if pairing.hasPairing {
+                        Text("导入经典配对以启用直连。")
+                    } else {
+                        Text(pairing.status)
+                    }
                 }
 
                 Section {
                     VStack(alignment: .leading, spacing: 9) {
-                        step(1, "从 App Store 安装 LocalDevVPN（免费），并允许其添加 VPN 配置。")
-                        step(2, "完成设备配对，或导入 RPPairing 配对文件。")
-                        step(3, "在地图上选点，点“传送到此处”，App 会自动启用调试组件。")
-                        step(4, "首次使用若提示 DDI：用 StikDebug 挂载开发者镜像，或用 Xcode 连接设备一次。")
-                        step(5, "点“恢复”还原真实定位后会自动断开 VPN；切换 App 继续模拟需“始终”定位权限。")
+                        step(1, "连接 Wi-Fi 或热点。")
+                        step(2, "在设备配对完成经典配对。")
+                        step(3, "地图选点后传送到此处。")
+                        step(4, "DDI 提示用 StikDebug/Xcode。")
+                        step(5, "恢复后无需关 Wi-Fi。")
                     }
                     .padding(.vertical, 2)
                 } header: {
@@ -144,7 +119,6 @@ struct SettingsView: View {
                     importing = false
                     do {
                         try pairing.importFile(url)
-                        Task { await model.checkTunnel() }
                     } catch {
                         importError = error.localizedDescription
                     }
@@ -200,7 +174,7 @@ struct SettingsView: View {
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("后台保持")
-                    Text("切换 App 后继续模拟需要“始终”定位权限")
+                    Text("后台模拟需「始终」定位权限")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -224,33 +198,64 @@ struct SettingsView: View {
                     Text(pin)
                         .font(.system(size: 38, weight: .bold, design: .monospaced))
                         .tracking(10)
-                    Text("在系统验证码提示中输入上面的 6 位数字")
+                    Text("在系统配对页输入上面的 6 位数字")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(pairing.status)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
-            Text(pairing.status)
-                .font(.caption)
-                .foregroundStyle(.secondary)
             Button("取消配对", role: .destructive) { pairing.cancel() }
         } else if pairing.hasPairing {
-            Label("已保存配对文件", systemImage: "checkmark.seal.fill")
-                .foregroundStyle(.green)
+            Label(pairing.pairingKind.summary,
+                  systemImage: pairing.pairingKind.hasLockdown
+                    ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(pairing.pairingKind.hasLockdown ? Theme.success : Theme.warning)
+            if !pairing.pairingKind.hasLockdown {
+                Text("仅 RPPairing；可从 SideStore 获取经典配对。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button { pairing.requestSideStorePairing() } label: {
+                    Label("从 SideStore 获取", systemImage: "arrow.down.doc")
+                }
+            }
             Button { importing = true } label: {
-                Label("导入其他配对文件…", systemImage: "doc.badge.plus")
+                Label("导入/替换配对文件…", systemImage: "doc.badge.plus")
+            }
+            if pairing.hasBackup {
+                Button {
+                    pairing.restoreBackup()
+                } label: {
+                    Label("还原上次配对备份", systemImage: "arrow.uturn.backward")
+                }
             }
             Button("删除并重新配对", role: .destructive) { confirmForget = true }
                 .disabled(model.isSimulating)
         } else {
-            Button { pairing.start() } label: {
-                Label("开始本机配对（iOS 27+）", systemImage: "pin.badge.checkmark")
+            Button { pairing.startAutomatic() } label: {
+                Label("自动配对", systemImage: "sparkles")
             }
             Button { importing = true } label: {
-                Label("导入 RPPairing 文件…", systemImage: "doc.badge.plus")
+                Label("导入配对文件…", systemImage: "doc.badge.plus")
             }
-            Text("本机配对：保持 Wi-Fi 与回环 VPN 连接，然后打开 设置 > 隐私与安全性 > 开发者模式 > 与主机配对，选择 FakeLocation。iOS 26 请导入由电脑生成的 RPPairing 文件。")
+            if pairing.hasBackup {
+                Button {
+                    pairing.restoreBackup()
+                } label: {
+                    Label("还原上次配对备份", systemImage: "arrow.uturn.backward")
+                }
+            }
+            Button { pairing.startClassicPairing() } label: {
+                Label("本机配对（需系统信任）", systemImage: "person.badge.key")
+            }
+            Text("直连需经典配对；iOS 27 本机配对仅生成 RPPairing。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

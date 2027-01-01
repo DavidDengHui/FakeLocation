@@ -1,30 +1,112 @@
-// Derived in part from Locus / Aurora Location, MIT licensed.
 import Foundation
 import UIKit
 import UserNotifications
 import idevice
 
+/// 设备配对管理：免 VPN 直连需要经典 lockdown 配对记录。
+/// 支持从 SideStore 自动获取配对文件、本机自动配对（RPPairing）、
+/// 尝试系统信任配对以及导入配对文件。
 @MainActor
 final class PairingService: ObservableObject {
     @Published private(set) var status = "尚未配对"
-    @Published private(set) var pin: String?
+    @Published private(set) var pairingKind: PairingFileKind = .none
     @Published private(set) var isBusy = false
     @Published private(set) var hasPairing = false
+    @Published private(set) var pin: String?
     private let advertiser = PairableHostAdvertiser()
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var cancelled = false
+    private var awaitingSideStore = false
+    private var sideStoreRequestedAt: Date?
+    private var mode: Mode = .idle
+
+    private enum Mode {
+        case idle
+        case localRPPairing
+        case classicPairing
+    }
+
+    private static let hostIDKey = "directPairing.hostID"
+    private static let systemBUIDKey = "directPairing.systemBUID"
+
+    /// 是否具备免 VPN 直连所需的经典配对记录。
+    var supportsDirectLink: Bool { hasPairing && pairingKind.hasLockdown }
 
     init() { refresh() }
 
     func refresh() {
-        hasPairing = PairingStore.exists()
-        if !isBusy { status = hasPairing ? "已保存配对文件" : "尚未配对" }
+        let kind = PairingStore.kind()
+        let exists = PairingStore.exists()
+        pairingKind = kind
+        hasPairing = exists && kind.isUsable
+        guard !isBusy, !awaitingSideStore else { return }
+        status = hasPairing ? kind.summary : (exists ? "配对文件无效" : "尚未配对")
     }
 
-    func start() {
+    // MARK: - 自动配对
+
+    /// 一键自动配对：优先从 SideStore 自动获取经典配对文件；
+    /// SideStore 不可用时退回本机 RPPairing 自动配对。
+    func startAutomatic() {
+        guard !isBusy else { return }
+        if let data = Self.readLiveContainerSideStorePairing() {
+            if importData(data, source: "SideStore") { return }
+        }
+        if !LiveContainerBridge.isLiveContainer, UIApplication.shared.canOpenURL(Self.sideStorePairingURL) {
+            requestSideStorePairing()
+            return
+        }
+        startLocalRPPairing()
+    }
+
+    /// 请求 SideStore 通过 URL 回调返回其当前配对文件；LiveContainer 内直接读取内置 SideStore 文件。
+    func requestSideStorePairing() {
+        guard !isBusy else { return }
+        if let data = Self.readLiveContainerSideStorePairing() {
+            _ = importData(data, source: "SideStore")
+            return
+        }
+        guard !LiveContainerBridge.isLiveContainer, UIApplication.shared.canOpenURL(Self.sideStorePairingURL) else {
+            status = "未检测到 SideStore，可本机配对或导入文件。"
+            return
+        }
+        awaitingSideStore = true
+        sideStoreRequestedAt = Date()
+        status = "从 SideStore 获取配对…"
+        UIApplication.shared.open(Self.sideStorePairingURL) { [weak self] opened in
+            Task { @MainActor in
+                guard let self, !opened else { return }
+                self.awaitingSideStore = false
+                self.status = "无法打开 SideStore，可本机配对或导入文件。"
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, self.awaitingSideStore,
+                  let at = self.sideStoreRequestedAt,
+                  Date().timeIntervalSince(at) >= 14 else { return }
+            self.awaitingSideStore = false
+            self.status = "未收到配对文件，可重试或本机配对。"
+        }
+    }
+
+    /// SideStore 通过 `blink://pairingFile?data=...` 返回配对文件时调用。
+    @discardableResult
+    func acceptSideStorePairingData(_ data: Data) -> Bool {
+        awaitingSideStore = false
+        return importData(data, source: "SideStore")
+    }
+
+    func notePairingLinkError(_ message: String) {
+        awaitingSideStore = false
+        status = message
+    }
+
+    /// 本机自动配对（RPPairing）：通过本地网络广播，由系统“开发者模式→配对”完成。
+    func startLocalRPPairing() {
         guard !isBusy else { return }
         guard #available(iOS 27.0, *) else {
-            status = "本机配对需要 iOS 27 或更高版本。iOS 26 请从电脑生成 RPPairing 文件后导入。"
+            status = "本机配对仅生成 RPPairing；直连请用 SideStore 或导入经典配对。"
             return
         }
         guard NetworkStatus.hasWiFiAddress else {
@@ -36,93 +118,208 @@ final class PairingService: ObservableObject {
             return
         }
         isBusy = true
+        mode = .localRPPairing
         cancelled = false
         pin = nil
-        status = "正在启动本机配对"
+        status = "正在启动本机自动配对"
+        #if !targetEnvironment(simulator)
         aurora_pairable_host_set_cancelled(false)
+        #endif
         UIApplication.shared.isIdleTimerDisabled = true
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FakeLocation pairing") { [weak self] in
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Blink pairing") { [weak self] in
             self?.cancel()
         }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let box = PairCallbacks(owner: self)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Self.accept(box)
-            DispatchQueue.main.async { box.owner?.finished(result) }
+            DispatchQueue.main.async { box.owner?.finishedLocal(result) }
         }
+    }
+
+    /// 尝试通过本机回环直接调用 lockdownd Pair 生成经典配对（部分系统会拒绝）。
+    func startClassicPairing() {
+        guard !isBusy else { return }
+        guard LocalLoopback.hasUsableInterface else {
+            status = "本机配对需 Wi-Fi 或热点。"
+            return
+        }
+        do { _ = try PairingStore.fileURL() } catch {
+            status = FakeLocationError.pairingSaveFailed.localizedDescription
+            return
+        }
+        isBusy = true
+        mode = .classicPairing
+        cancelled = false
+        status = "请解锁并确认系统配对信任"
+        UIApplication.shared.isIdleTimerDisabled = true
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Blink classic pairing") { [weak self] in
+            self?.cancel()
+        }
+        #if targetEnvironment(simulator)
+        isBusy = false
+        status = "模拟器不支持本机配对。"
+        teardown()
+        #else
+        let hostID = Self.persistentUUID(forKey: Self.hostIDKey)
+        let systemBUID = Self.persistentUUID(forKey: Self.systemBUIDKey)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<Data, Error>
+            do {
+                let data = try DirectDeviceTunnel.pairClassic(hostID: hostID,
+                                                              systemBUID: systemBUID,
+                                                              hostName: "Blink")
+                result = .success(data)
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                self?.finishedClassic(result)
+            }
+        }
+        #endif
     }
 
     func cancel() {
         guard isBusy else { return }
         cancelled = true
-        status = "正在取消配对"
-        aurora_pairable_host_set_cancelled(true)
-        teardown()
-        // isBusy stays true until Rust has dropped the listener and callback context.
+        status = "正在取消配对…"
+        if mode == .localRPPairing {
+            #if !targetEnvironment(simulator)
+            aurora_pairable_host_set_cancelled(true)
+            #endif
+            teardown()
+        }
+        // isBusy 由本地回调或经典配对线程结束时复位。
     }
 
     func forget() {
         PairingStore.delete()
         hasPairing = false
+        pairingKind = .none
         pin = nil
         status = "配对文件已删除"
+    }
+
+    var hasBackup: Bool { PairingStore.hasBackup() }
+
+    func restoreBackup() {
+        guard PairingStore.restoreBackup() else {
+            status = "没有可还原的配对备份。"
+            return
+        }
+        refresh()
+        status = hasPairing ? "已还原上次配对备份。" : "配对备份无效。"
     }
 
     func importFile(_ url: URL) throws {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-        guard !data.isEmpty else { throw FakeLocationError.importFailed }
+        guard importData(data, source: "文件") else { throw FakeLocationError.importFailed }
+    }
 
-        var handle: OpaquePointer?
-        let error = data.withUnsafeBytes { raw -> UnsafeMutablePointer<IdeviceFfiError>? in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            return rp_pairing_file_from_bytes(base, UInt(data.count), &handle)
-        }
-        if let error {
-            idevice_error_free(error)
-            throw FakeLocationError.importFailed
-        }
-        guard let handle else { throw FakeLocationError.importFailed }
-        defer { rp_pairing_file_free(handle) }
+    // MARK: - Import / callbacks
 
-        try PairingStore.save(try PairingStore.serialize(handle))
+    @discardableResult
+    private func importData(_ data: Data, source: String) -> Bool {
+        let kind = PairingFileKind.of(data: data)
+        guard kind.isUsable else {
+            status = "配对文件无效。"
+            return false
+        }
+        #if targetEnvironment(simulator)
+        status = "模拟器不支持导入配对文件。"
+        return false
+        #else
+        if kind.hasLockdown {
+            var handle: OpaquePointer?
+            let error = data.withUnsafeBytes { raw -> UnsafeMutablePointer<IdeviceFfiError>? in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                return idevice_pairing_file_from_bytes(base, UInt(data.count), &handle)
+            }
+            if let error {
+                idevice_error_free(error)
+                status = "配对文件无效。"
+                return false
+            }
+            if let handle { idevice_pairing_file_free(handle) }
+            else {
+                status = "配对文件无效。"
+                return false
+            }
+        } else {
+            var handle: OpaquePointer?
+            let error = data.withUnsafeBytes { raw -> UnsafeMutablePointer<IdeviceFfiError>? in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                return rp_pairing_file_from_bytes(base, UInt(data.count), &handle)
+            }
+            if let error {
+                idevice_error_free(error)
+                status = "配对文件无效。"
+                return false
+            }
+            if let handle { rp_pairing_file_free(handle) }
+            else {
+                status = "配对文件无效。"
+                return false
+            }
+        }
+        do {
+            PairingStore.backupCurrent()
+            try PairingStore.save(data)
+        } catch {
+            status = FakeLocationError.pairingSaveFailed.localizedDescription
+            return false
+        }
+        #endif
+        pairingKind = PairingStore.kind()
         hasPairing = true
-        status = "配对文件已导入"
+        if pairingKind.hasLockdown {
+            status = "已从\(source)导入经典配对"
+        } else {
+            status = "已保存 RPPairing；直连需经典配对"
+        }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        return true
     }
 
     fileprivate func listening(port: UInt16, identifier: String, name: String, model: String,
                                 authTag: String, version: String, minimumVersion: String) {
-        guard isBusy, !cancelled else { return }
+        guard isBusy, !cancelled, mode == .localRPPairing else { return }
         advertiser.publish(port: port, identifier: identifier, name: name, model: model,
             authTag: authTag, version: version, minimumVersion: minimumVersion) { [weak self] in
                 guard let self else { return }
                 self.cancel()
-                self.status = "本地网络广播失败。请允许本地网络访问后重新配对。"
+                self.status = "广播失败，请允许本地网络。"
             }
-        status = "请在 设置 > 隐私与安全性 > 开发者模式 > 与主机配对 中选择 FakeLocation"
+        status = "请在系统配对页选择闪临"
     }
 
     fileprivate func connected() {
-        guard isBusy, !cancelled else { return }
-        status = "设备已连接，请先输入设备锁屏密码"
+        guard isBusy, !cancelled, mode == .localRPPairing else { return }
+        status = "设备已连接，请输入锁屏密码"
     }
 
     fileprivate func showPIN(_ value: String) {
-        guard isBusy, !cancelled, value.count == 6, value.allSatisfy(\.isNumber) else { return }
+        guard isBusy, !cancelled, mode == .localRPPairing,
+              value.count == 6, value.allSatisfy(\.isNumber) else { return }
         pin = value
-        status = "请在系统验证码提示中输入此 6 位代码"
+        status = "请输入 6 位配对验证码"
         let content = UNMutableNotificationContent()
-        content.title = "FakeLocation 配对验证码"
+        content.title = "闪临配对验证码"
         content.body = value
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: "blink.pairing.pin", content: content, trigger: nil))
     }
 
-    private func finished(_ result: Result<Data, FakeLocationError>) {
-        defer { isBusy = false; teardown() }
+    private func finishedLocal(_ result: Result<Data, FakeLocationError>) {
+        defer {
+            isBusy = false
+            mode = .idle
+            teardown()
+        }
         guard !cancelled else {
             status = FakeLocationError.pairingCancelled.localizedDescription
             return
@@ -131,14 +328,45 @@ final class PairingService: ObservableObject {
         case .success(let data):
             do {
                 try PairingStore.save(data)
-                hasPairing = true
-                status = "配对已完成并安全保存。请保持回环 VPN 连接，然后检测隧道。"
+                pairingKind = PairingStore.kind()
+                hasPairing = pairingKind.isUsable
+                status = pairingKind.hasLockdown
+                    ? "经典配对完成，请检测直连。"
+                    : "已生成 RPPairing；直连请获取经典配对"
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 status = FakeLocationError.pairingSaveFailed.localizedDescription
             }
         case .failure(let error):
             status = error.localizedDescription
+        }
+    }
+
+    private func finishedClassic(_ result: Result<Data, Error>) {
+        defer {
+            isBusy = false
+            mode = .idle
+            teardown()
+        }
+        guard !cancelled else {
+            status = FakeLocationError.pairingCancelled.localizedDescription
+            return
+        }
+        switch result {
+        case .success(let data):
+            do {
+                try PairingStore.save(data)
+                pairingKind = PairingStore.kind()
+                hasPairing = pairingKind.hasLockdown
+                status = pairingKind.hasLockdown
+                    ? "经典配对完成，请检测直连。"
+                    : "配对文件已保存。"
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                status = FakeLocationError.pairingSaveFailed.localizedDescription
+            }
+        case .failure(let error):
+            status = (error as? LocalizedError)?.errorDescription ?? "本机配对未完成。"
         }
     }
 
@@ -154,11 +382,64 @@ final class PairingService: ObservableObject {
         }
     }
 
+    // MARK: - SideStore helpers
+
+    private static var sideStorePairingURL: URL {
+        URL(string: "sidestore://pairing?urlname=blink")!
+    }
+
+    /// 解码 SideStore 回传的 base64 配对文件（兼容 URL-safe、空格与缺失 padding）。
+    nonisolated static func decodePairingBase64(_ text: String) -> Data? {
+        var cleaned = text.replacingOccurrences(of: " ", with: "+")
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .filter { !$0.isWhitespace }
+        guard !cleaned.isEmpty else { return nil }
+        let remainder = cleaned.count % 4
+        if remainder != 0 { cleaned += String(repeating: "=", count: 4 - remainder) }
+        return Data(base64Encoded: cleaned)
+    }
+
+    /// LiveContainer 内置 SideStore 的配对文件（经典优先，其次 RPPairing）。
+    private static func readLiveContainerSideStorePairing() -> Data? {
+        guard LiveContainerBridge.isLiveContainer,
+              let home = getenv("LC_HOME_PATH").map({ String(cString: $0) }), !home.isEmpty else { return nil }
+        let root = URL(fileURLWithPath: home, isDirectory: true)
+        let folders = [
+            root.appendingPathComponent("Documents/SideStore/Documents", isDirectory: true),
+            root.appendingPathComponent("Documents", isDirectory: true),
+        ]
+        let names = ["PairingFile_Lockdown.plist", "ALTPairingFile.mobiledevicepairing", "PairingFile_RemoteRP.plist"]
+        var remoteFallback: Data?
+        for folder in folders {
+            for name in names {
+                let url = folder.appendingPathComponent(name)
+                guard let data = try? Data(contentsOf: url), data.count > 0, data.count <= 1 << 20 else { continue }
+                let kind = PairingFileKind.of(data: data)
+                if kind.hasLockdown { return data }
+                if kind.hasRemotePairing, remoteFallback == nil { remoteFallback = data }
+            }
+        }
+        return remoteFallback
+    }
+
+    private static func persistentUUID(forKey key: String) -> String {
+        if let stored = UserDefaults.standard.string(forKey: key), !stored.isEmpty {
+            return stored
+        }
+        let fresh = UUID().uuidString
+        UserDefaults.standard.set(fresh, forKey: key)
+        return fresh
+    }
+
     private nonisolated static func accept(_ box: PairCallbacks) -> Result<Data, FakeLocationError> {
+        #if targetEnvironment(simulator)
+        return .failure(.pairingFailed)
+        #else
         let context = Unmanaged.passRetained(box).toOpaque()
         defer { Unmanaged<PairCallbacks>.fromOpaque(context).release() }
         var file: OpaquePointer?
-        let error = aurora_pairable_host_accept("FakeLocation", "Mac17,7",
+        let error = aurora_pairable_host_accept("闪临", "Mac17,7",
             pairingPIN, context, pairingListening, context, pairingConnected, context, &file)
         defer { if let file { rp_pairing_file_free(file) } }
         if let error {
@@ -168,6 +449,7 @@ final class PairingService: ObservableObject {
         guard let file else { return .failure(.pairingFailed) }
         do { return .success(try PairingStore.serialize(file)) }
         catch { return .failure(.pairingSaveFailed) }
+        #endif
     }
 }
 
