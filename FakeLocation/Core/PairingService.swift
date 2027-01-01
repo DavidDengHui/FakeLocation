@@ -17,6 +17,7 @@ final class PairingService: ObservableObject {
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var cancelled = false
     private var awaitingSideStore = false
+    private var awaitingGTGo = false
     private var sideStoreRequestedAt: Date?
     private var mode: Mode = .idle
 
@@ -45,10 +46,58 @@ final class PairingService: ObservableObject {
 
     // MARK: - 自动配对
 
-    /// 一键自动配对：优先从 SideStore 自动获取经典配对文件；
-    /// SideStore 不可用时退回本机 RPPairing 自动配对。
+    /// 是否检测到已安装通广铁（com.ddh.GTGo）。
+    var gtgoInstalled: Bool {
+        guard let url = URL(string: "gtgo://") else { return false }
+        return UIApplication.shared.canOpenURL(url)
+    }
+
+    /// 向通广铁请求导出配对文件：gtgo://exportpairing?type=classic|rp|all&x-success=<回调URL>。
+    /// 通广铁回调追加 data=<Base64>&type=&filename=；失败走 x-error 或错误参数；无回调时由通广铁弹分享面板。
+    func requestGTGoPairing(type: String = "classic") {
+        guard !isBusy else { return }
+        var components = URLComponents()
+        components.scheme = "gtgo"
+        components.host = "exportpairing"
+        let callback = "blink://pairingFile"
+        components.queryItems = [
+            URLQueryItem(name: "type", value: type),
+            URLQueryItem(name: "x-success", value: callback),
+            URLQueryItem(name: "x-error", value: callback),
+        ]
+        guard let url = components.url else { return }
+        awaitingGTGo = true
+        status = "正在从通广铁获取配对文件…"
+        UIApplication.shared.open(url) { [weak self] opened in
+            Task { @MainActor in
+                guard let self, !opened else { return }
+                self.awaitingGTGo = false
+                self.status = "无法打开通广铁，可改用 SideStore 或导入文件。"
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard let self, self.awaitingGTGo else { return }
+            self.awaitingGTGo = false
+            self.status = "未收到通广铁回调，可重试或导入配对文件。"
+        }
+    }
+
+    /// 通广铁导出回调：解析 data 或错误参数后导入。
+    @discardableResult
+    func acceptExportedPairing(data: Data, type: String?, filename: String?) -> Bool {
+        awaitingGTGo = false
+        return importData(data, source: "通广铁")
+    }
+
+    /// 一键自动配对：优先从通广铁导出，其次从 SideStore 自动获取经典配对文件；
+    /// 都不可用时退回本机 RPPairing 自动配对。
     func startAutomatic() {
         guard !isBusy else { return }
+        if gtgoInstalled {
+            requestGTGoPairing()
+            return
+        }
         if let data = Self.readLiveContainerSideStorePairing() {
             if importData(data, source: "SideStore") { return }
         }

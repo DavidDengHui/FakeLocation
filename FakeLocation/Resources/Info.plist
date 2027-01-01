@@ -48,6 +48,7 @@
 		<string>sidestore</string>
 		<string>shortcuts</string>
 		<string>livecontainer</string>
+		<string>gtgo</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

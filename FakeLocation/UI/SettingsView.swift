@@ -219,9 +219,14 @@ struct SettingsView: View {
                     ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(pairing.pairingKind.hasLockdown ? Theme.success : Theme.warning)
             if !pairing.pairingKind.hasLockdown {
-                Text("仅 RPPairing；可从 SideStore 获取经典配对。")
+                Text("仅 RPPairing；可从通广铁或 SideStore 获取经典配对。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if pairing.gtgoInstalled {
+                    Button { pairing.requestGTGoPairing() } label: {
+                        Label("从通广铁获取经典配对", systemImage: "arrow.down.doc")
+                    }
+                }
                 Button { pairing.requestSideStorePairing() } label: {
                     Label("从 SideStore 获取", systemImage: "arrow.down.doc")
                 }
@@ -240,7 +245,12 @@ struct SettingsView: View {
                 .disabled(model.isSimulating)
         } else {
             Button { pairing.startAutomatic() } label: {
-                Label("自动配对", systemImage: "sparkles")
+                Label(pairing.gtgoInstalled ? "从通广铁自动获取配对" : "自动配对", systemImage: "sparkles")
+            }
+            if pairing.gtgoInstalled {
+                Button { pairing.requestGTGoPairing() } label: {
+                    Label("从通广铁获取配对文件", systemImage: "arrow.down.doc")
+                }
             }
             Button { importing = true } label: {
                 Label("导入配对文件…", systemImage: "doc.badge.plus")

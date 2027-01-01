@@ -224,15 +224,45 @@ final class AppModel: ObservableObject {
         guard url.scheme?.lowercased() == "blink" else { return }
         let action = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
         if action == "pairingfile" {
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            if let raw = components?.queryItems?.first(where: { $0.name.lowercased() == "data" })?.value,
-               let data = PairingService.decodePairingBase64(raw) {
-                _ = pairing.acceptSideStorePairingData(data)
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ names: [String]) -> String? {
+                for name in names {
+                    if let found = items.first(where: { $0.name.lowercased() == name })?.value, !found.isEmpty {
+                        return found
+                    }
+                }
+                return nil
+            }
+            if let raw = value(["data", "pairing"]) {
+                if let data = Self.decodePairingBase64Flexible(raw) {
+                    let type = value(["type", "kind"])
+                    let filename = value(["filename", "file", "name"])
+                    _ = pairing.acceptExportedPairing(data: data, type: type, filename: filename)
+                } else {
+                    pairing.notePairingLinkError("配对数据解码失败，请重试。")
+                }
+            } else if let error = value(["message", "error-message", "error_message", "error"]) {
+                pairing.notePairingLinkError(error == "pairing_export_failed" ? "通广铁导出配对失败，请检查是否已有可导出的配对。" : error)
             } else {
-                pairing.notePairingLinkError("SideStore 配对无效，请重试。")
+                pairing.notePairingLinkError("配对回调参数无效，请重试。")
             }
             showSettings = true
         }
+    }
+
+    nonisolated static func decodePairingBase64Flexible(_ text: String) -> Data? {
+        // 标准 base64 与 URL-safe 变体、空白与缺失 padding 都兼容。
+        var cleaned = text.removingPercentEncoding ?? text
+        cleaned = cleaned.replacingOccurrences(of: " ", with: "+")
+            .replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .filter { !$0.isWhitespace }
+        guard !cleaned.isEmpty else { return nil }
+        let remainder = cleaned.count % 4
+        if remainder != 0 { cleaned += String(repeating: "=", count: 4 - remainder) }
+        return Data(base64Encoded: cleaned)
     }
 
     private var loopbackUnavailableMessage: String {
